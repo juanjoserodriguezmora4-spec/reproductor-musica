@@ -1,6 +1,5 @@
 package com.bismopower.app.ui.player
 
-import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -47,7 +46,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,7 +70,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -82,7 +79,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
@@ -100,7 +96,6 @@ import com.bismopower.app.ui.sheets.LocalSheets
 import com.bismopower.app.ui.sheets.Sheet
 import com.bismopower.app.ui.sheets.sleepLabel
 import com.bismopower.app.ui.theme.LocalBismo
-import com.bismopower.app.ui.theme.LocalBismoDark
 import com.bismopower.app.ui.theme.LocalSolid
 import com.bismopower.app.ui.theme.T
 import kotlinx.coroutines.delay
@@ -108,9 +103,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val PlayerBg = Color(0xFF050507)
-private val OnAccent = Color(0xFF0B0F1A)
 
 /**
  * Reproductor a pantalla completa, con los gestos de un reproductor avanzado:
@@ -121,7 +113,8 @@ private val OnAccent = Color(0xFF0B0F1A)
  * - Botones anterior / siguiente: tocar = cambiar de canción; mantener = retroceder / adelantar.
  * - Onda de progreso: tocar o arrastrar para saltar a otro punto.
  *
- * Siempre es oscuro (aunque la app esté en modo claro) para que la carátula sea la protagonista.
+ * Sigue el tema de la app: oscuro (fondo casi negro) o claro (fondo claro con la carátula
+ * desenfocada detrás). El visualizador siempre va sobre un visor oscuro.
  */
 @Composable
 fun PlayerScreen(
@@ -129,7 +122,7 @@ fun PlayerScreen(
     onOpenEqualizer: () -> Unit,
 ) {
     val appDark = LocalBismo.current.dark
-    val darkColors = LocalBismoDark.current
+    val ink = if (appDark) DarkInk else LightInk
     val player = LocalContext.current.container.player
     val s by player.state.collectAsStateWithLifecycle()
     val queue by player.queue.collectAsStateWithLifecycle()
@@ -155,18 +148,6 @@ fun PlayerScreen(
         app.appScope.launch { app.settings.set(SettingsRepository.PLAYER_VIEW, mode) }
     }
 
-    // Íconos claros en la barra de estado mientras el reproductor está abierto.
-    val androidView = LocalView.current
-    DisposableEffect(appDark) {
-        val window = (androidView.context as? Activity)?.window
-        val ctrl = window?.let { WindowCompat.getInsetsController(it, androidView) }
-        ctrl?.isAppearanceLightStatusBars = false
-        ctrl?.isAppearanceLightNavigationBars = false
-        onDispose {
-            ctrl?.isAppearanceLightStatusBars = !appDark
-            ctrl?.isAppearanceLightNavigationBars = !appDark
-        }
-    }
     BackHandler(enabled = queueOpen) { queueOpen = false }
 
     var position by remember { mutableLongStateOf(0L) }
@@ -181,7 +162,7 @@ fun PlayerScreen(
     // Desplazamiento vertical de toda la pantalla al arrastrarla hacia abajo para cerrarla.
     val sheetY = remember { Animatable(0f) }
 
-    CompositionLocalProvider(LocalBismo provides darkColors) {
+    CompositionLocalProvider(LocalPlayerInk provides ink) {
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
@@ -228,9 +209,9 @@ fun PlayerScreen(
 
                 if (s.currentId == null) {
                     Spacer(Modifier.weight(1f))
-                    Text("No hay nada sonando", style = T.h2, color = Color.White)
+                    Text("No hay nada sonando", style = T.h2, color = ink.text)
                     Spacer(Modifier.height(6.dp))
-                    Text("Elige una canción en tu biblioteca.", style = T.small, color = Color.White.copy(alpha = 0.6f))
+                    Text("Elige una canción en tu biblioteca.", style = T.small, color = ink.text.copy(alpha = 0.6f))
                     Spacer(Modifier.weight(1f))
                     return@Column
                 }
@@ -247,6 +228,8 @@ fun PlayerScreen(
                             .fillMaxWidth(),
                 ) { mode ->
                     if (mode == "VIZ") {
+                        // Los dibujos del visualizador son luz sobre negro: en el tema claro van
+                        // dentro de un visor oscuro con esquinas redondeadas.
                         VisualizerView(
                             artwork = s.artwork,
                             artKey = s.artKey,
@@ -256,7 +239,16 @@ fun PlayerScreen(
                             onStyle = { st -> app.appScope.launch { app.settings.set(SettingsRepository.VIZ_STYLE, st.id) } },
                             onTap = { player.toggle() },
                             onOpenSettings = { sheets.open(Sheet.Visualizer(colors.accent)) },
-                            modifier = Modifier.fillMaxSize(),
+                            modifier =
+                                if (appDark) {
+                                    Modifier.fillMaxSize()
+                                } else {
+                                    Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(22.dp))
+                                        .background(DarkInk.bg)
+                                        .padding(8.dp)
+                                },
                         )
                     } else if (mode == "LYRICS") {
                         LyricsView(
@@ -301,8 +293,8 @@ fun PlayerScreen(
                     },
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
-                    Text(fmtDuration(position), style = T.tiny, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.weight(1f))
-                    Text("−" + fmtDuration((s.durationMs - position).coerceAtLeast(0L)), style = T.tiny, color = Color.White.copy(alpha = 0.7f))
+                    Text(fmtDuration(position), style = T.tiny, color = ink.text.copy(alpha = 0.7f), modifier = Modifier.weight(1f))
+                    Text("−" + fmtDuration((s.durationMs - position).coerceAtLeast(0L)), style = T.tiny, color = ink.text.copy(alpha = 0.7f))
                 }
                 Spacer(Modifier.height(14.dp))
 
@@ -332,7 +324,7 @@ fun PlayerScreen(
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(Color.Black.copy(alpha = if (appDark) 0.45f else 0.25f))
                         .pointerInput(Unit) { detectTapGestures { queueOpen = false } },
                 )
             }
@@ -356,23 +348,28 @@ fun PlayerScreen(
     }
 }
 
-/** Fondo: la carátula muy desenfocada y oscurecida, con dos brillos del color de la canción. */
+/**
+ * Fondo: la carátula muy desenfocada con dos brillos del color de la canción. En el tema oscuro
+ * se oscurece; en el claro se cubre con un velo blanco para que el texto oscuro se lea.
+ */
 @Composable
 private fun PlayerBackdrop(
     artwork: String?,
     colors: PlayerColors,
 ) {
     val solid = LocalSolid.current
+    val ink = LocalPlayerInk.current
+    val glow = if (ink.dark) 1f else 0.7f
     Box(
         Modifier
             .fillMaxSize()
-            .background(PlayerBg)
+            .background(ink.bg)
             .drawBehind {
                 val w = size.width
                 val h = size.height
                 drawCircle(
                     Brush.radialGradient(
-                        listOf(colors.glowTop.copy(alpha = 0.55f), Color.Transparent),
+                        listOf(colors.glowTop.copy(alpha = 0.55f * glow), Color.Transparent),
                         center = Offset(w * 0.2f, h * 0.12f),
                         radius = w * 1.1f,
                     ),
@@ -381,7 +378,7 @@ private fun PlayerBackdrop(
                 )
                 drawCircle(
                     Brush.radialGradient(
-                        listOf(colors.glowBottom.copy(alpha = 0.45f), Color.Transparent),
+                        listOf(colors.glowBottom.copy(alpha = 0.45f * glow), Color.Transparent),
                         center = Offset(w * 0.9f, h * 0.95f),
                         radius = w * 1.0f,
                     ),
@@ -416,11 +413,19 @@ private fun PlayerBackdrop(
             Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.25f),
-                        0.55f to Color.Black.copy(alpha = 0.35f),
-                        1f to Color.Black.copy(alpha = 0.75f),
-                    ),
+                    if (ink.dark) {
+                        Brush.verticalGradient(
+                            0f to ink.veil.copy(alpha = 0.25f),
+                            0.55f to ink.veil.copy(alpha = 0.35f),
+                            1f to ink.veil.copy(alpha = 0.75f),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0f to ink.veil.copy(alpha = 0.45f),
+                            0.55f to ink.veil.copy(alpha = 0.55f),
+                            1f to ink.veil.copy(alpha = 0.82f),
+                        )
+                    },
                 ),
         )
     }
@@ -438,25 +443,26 @@ private fun TopBar(
     onLyrics: () -> Unit,
     onQueue: () -> Unit,
 ) {
+    val ink = LocalPlayerInk.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        RoundIcon(BI.Down, "Cerrar reproductor", Color.White, onClose)
+        RoundIcon(BI.Down, "Cerrar reproductor", ink.text, onClose)
         Spacer(Modifier.width(8.dp))
-        RoundIcon(BI.Wave, if (vizOn) "Ver la carátula" else "Ver el visualizador", if (vizOn) accent else Color.White, onViz)
+        RoundIcon(BI.Wave, if (vizOn) "Ver la carátula" else "Ver el visualizador", if (vizOn) accent else ink.text, onViz)
         Column(
             Modifier
                 .weight(1f)
                 .padding(horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("SONANDO", style = T.overline, color = Color.White.copy(alpha = 0.6f), maxLines = 1)
+            Text("SONANDO", style = T.overline, color = ink.text.copy(alpha = 0.6f), maxLines = 1)
             when {
-                sleepText != null -> Text(sleepText, style = T.tiny, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
-                s.count > 1 -> Text("${s.index + 1} de ${s.count}", style = T.tiny, color = Color.White.copy(alpha = 0.6f))
+                sleepText != null -> Text(sleepText, style = T.tiny, color = ink.text.copy(alpha = 0.85f), maxLines = 1)
+                s.count > 1 -> Text("${s.index + 1} de ${s.count}", style = T.tiny, color = ink.text.copy(alpha = 0.6f))
             }
         }
-        RoundIcon(BI.Lyrics, if (lyricsOn) "Ver la carátula" else "Ver la letra", if (lyricsOn) accent else Color.White, onLyrics)
+        RoundIcon(BI.Lyrics, if (lyricsOn) "Ver la carátula" else "Ver la letra", if (lyricsOn) accent else ink.text, onLyrics)
         Spacer(Modifier.width(8.dp))
-        RoundIcon(BI.Queue, "Abrir la cola", Color.White, onQueue)
+        RoundIcon(BI.Queue, "Abrir la cola", ink.text, onQueue)
     }
 }
 
@@ -639,7 +645,12 @@ private fun SwipeArtwork(
                         scaleX = sc
                         scaleY = sc
                         alpha = 1f - progress * 0.6f
-                    }.shadow(24.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black, spotColor = Color.Black),
+                    }.shadow(
+                        if (LocalPlayerInk.current.dark) 24.dp else 16.dp,
+                        RoundedCornerShape(18.dp),
+                        ambientColor = Color.Black,
+                        spotColor = Color.Black,
+                    ),
             ) {
                 Thumb(state.artwork, state.artKey, Modifier.fillMaxSize(), corner = 18.dp, icon = BI.Music)
             }
@@ -676,11 +687,12 @@ private fun TrackTitle(s: PlayerUiState) {
         },
         label = "title",
     ) { (_, title, subtitle) ->
+        val ink = LocalPlayerInk.current
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 title,
                 style = T.big,
-                color = Color.White,
+                color = ink.text,
                 maxLines = 1,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
@@ -689,7 +701,7 @@ private fun TrackTitle(s: PlayerUiState) {
             Text(
                 subtitle,
                 style = T.body,
-                color = Color.White.copy(alpha = 0.65f),
+                color = ink.text.copy(alpha = 0.65f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -729,7 +741,7 @@ private fun MainControls(
                 Icon(
                     if (playing) BI.Pause else BI.Play,
                     null,
-                    tint = OnAccent,
+                    tint = LocalPlayerInk.current.onAccent,
                     modifier = Modifier.size(32.dp),
                 )
             }
@@ -798,7 +810,7 @@ private fun HoldButton(
         if (content != null) {
             content()
         } else if (icon != null) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(30.dp))
+            Icon(icon, null, tint = LocalPlayerInk.current.text, modifier = Modifier.size(30.dp))
         }
     }
 }
@@ -849,7 +861,7 @@ private fun ToggleIcon(
     accent: Color,
     onClick: () -> Unit,
 ) {
-    val tint by animateColorAsState(if (on) accent else Color.White.copy(alpha = 0.75f), tween(200), label = "toggle")
+    val tint by animateColorAsState(if (on) accent else LocalPlayerInk.current.text.copy(alpha = 0.75f), tween(200), label = "toggle")
     val dot by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.5f), label = "dot")
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         HoldButton(icon = null, description = description, size = 48.dp, onTap = onClick, onHoldStep = null) {
@@ -878,7 +890,7 @@ private fun RoundIcon(
         icon = null,
         description = description,
         size = 40.dp,
-        background = Color.White.copy(alpha = 0.1f),
+        background = LocalPlayerInk.current.chip,
         onTap = onClick,
         onHoldStep = null,
     ) {

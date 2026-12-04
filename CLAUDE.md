@@ -50,7 +50,7 @@ app/src/main/java/com/bismopower/app/
   ui/player/LyricsView     Letra en el lugar de la carátula; la línea actual se ilumina
   widget/                  Widget 4×1 (RemoteViews): PlayerWidget, WidgetUpdater, WidgetSync
   audio/AudioAnalyzer.kt   Copia en mono del audio (AnalyzerTap, después del ecualizador) para el visualizador
-  ui/player/visualizer/    Spectrum (FFT 2048, 64 bandas), VizStyles (10 estilos + paletas), VisualizerView
+  ui/player/visualizer/    Spectrum (FFT 2048, 64 bandas + bajo con FFT 16384), VizStyles (12 estilos + paletas), VisualizerView
   ui/library/SongSort.kt   Orden de Canciones (nombre, artista, álbum, recientes, duración, mezclada)
   data/Settings.kt         DataStore: tema, color, reducir transparencia, carpetas de música
   data/db/BismoDatabase.kt Room: TrackEntity, consultas de álbumes/artistas/carpetas
@@ -72,9 +72,13 @@ app/src/main/java/com/bismopower/app/
 ## Reproductor: gestos y animaciones (estilo Poweramp, identidad propia)
 
 El reproductor imita la forma de usar Poweramp (gestos, animaciones, distribución), no su
-aspecto: no se copian su logo, nombre, skins ni íconos. Siempre es oscuro, aunque la app
-esté en modo claro, con la carátula desenfocada de fondo (Android 12+) y el acento de la
-canción en los controles.
+aspecto: no se copian su logo, nombre, skins ni íconos. Sigue el tema de la app (claro u
+oscuro), con la carátula desenfocada de fondo (Android 12+) y el acento de la canción en los
+controles. Los colores fijos del reproductor están en `PlayerInk` (`DarkInk`/`LightInk`,
+`LocalPlayerInk`, en `PlayerColors.kt`): texto, velo sobre la carátula, botones, hoja de la
+cola. En claro el velo es blanco y el acento se oscurece si es muy claro; en oscuro el velo es
+negro y el acento se aclara si es muy oscuro. Encima del acento va `ink.onAccent`. El
+visualizador es luz sobre negro: en el tema claro va dentro de un visor oscuro redondeado.
 
 | Dónde | Gesto | Acción |
 |---|---|---|
@@ -118,7 +122,7 @@ Temas de color (`COLOR_THEMES` en `Theme.kt`): Bruma, Océano, Atardecer, Bosque
 Cereza, Grafito y "Fondo de pantalla" (Material You, Android 12+). Cada tema solo define
 acento, `onAccent` y las 4 manchas en claro y oscuro; el resto del vidrio es igual.
 Encima del acento siempre se usa `c.onAccent`, nunca `Color.White` fijo.
-`LocalBismoDark` es la versión oscura del tema actual (la usa el reproductor).
+`LocalBismoDark` es la versión oscura del tema actual (el reproductor ya no la usa: sigue el tema).
 El modo oscuro es negro neutro, no azulado: paneles #141416, superficies #121214–#1C1C20,
 hoja inferior #121214, fondo del reproductor #050507. Grafito oscuro usa manchas grises.
 
@@ -213,7 +217,7 @@ Reglas:
   El audio suena ~280 ms después de procesarse (`AudioAnalyzer.LATENCY_MS`); `Spectrum`
   mueve un "cabezal" a ritmo real y lo corrige hacia ese punto para que se vea suave.
   El reproductor del fundido no alimenta el analizador (`newChain(analyze = false)`)
-- Estilos: Halo, Eclipse, Prisma, Aura, Línea, Barras, LED, Pulso, Cordillera, Brillo, Espejo
+- Estilos: Halo, Eclipse, Prisma, Bola, Aura, Línea, Barras, LED, Pulso, Cordillera, Brillo, Espejo
   (Anillo se quitó; un `vizStyle` desconocido cae en Halo). `VizFrame.slow` son las bandas
   muy suavizadas; `VizFrame.spin` es un ángulo que avanza más rápido con música fuerte (casi
   quieto en pausa). Línea dibuja la onda (`wave`) tal cual, como la primera versión (así
@@ -230,7 +234,25 @@ Reglas:
   partículas que se alejan con `spin`) se comparten: Aura usa `whiteGlow`, Halo usa
   `rimLight()` (luz blanca pegada al aro, misma caída que la del Eclipse) y las partículas.
   Eclipse reacciona al "golpe" de los graves: `bass = energy·1.15 + kick·1.6`, donde
-  `kick = energy − promedio lento de los graves` (de `VizFrame.slow`).
+  `kick = energy − promedio lento de los graves` (de `VizFrame.slow`); desde la Bola además
+  suma `beat` (`bass·0.75 + beat·0.55`) y el disco crece hasta 7 % con `beat`. Eclipse y Prisma
+  usan las partículas 3D de la Bola (`particles3d`): Eclipse con los colores de la paleta,
+  Prisma con el color del foco más cercano. En Prisma el blanco casi solo destella con el
+  bombo (`v·0.3 + kick·2.5`, peso 0,55 en la mezcla) y la mezcla de colores es angosta
+  (σ 0,4) para que no salga oliva entre rojo y verde.
+  Bola = estilo de los videos tipo Trap Nation, con código propio (se estudió js.nation, LGPL:
+  no se copió nada). `Spectrum` mide el bajo aparte solo si el estilo lo pide
+  (`VizStyle.bass` → `spectrum.wantBass`), a ritmo fijo de 60 por segundo: FFT de 16384
+  muestras con ventana Blackman, 48 puntos de 20 a 130 Hz, suavizado 0,1/0,9. La FORMA se mide
+  contra el bajo más fuerte del momento (rango 18 dB, ^1,4, relleno con una campana ±9 ×0,9) y
+  el TAMAÑO con qué tan fuerte es (−34 a −20 dB); así en el drop no se vuelve un círculo. Da
+  `bassAt(edad)` (historial de 8), `beat` (multiplicador de js: ((−avg^1,2 + 1,2·avg)/0,2)^0,8),
+  `rush` (+max(beat, 0,12) por paso: velocidad de las partículas) y `wobble`. Probado: el
+  Kotlin da lo mismo que la vista previa que aprobó el usuario (diferencia ≤ 0,001).
+  Dibujo: 8 capas de atrás (verde) hacia adelante (blanca), cada una un cuadro más atrasada,
+  más suavizada (`BALL_SMOOTH`) y más estirada (`BALL_GROW`); grave arriba y espejo izq/der,
+  unidas con curvas cuadráticas. Radio de la bola `ballRadius` = lado·(240 + 60·beat)/1080.
+  La carátula (`CoverMode.BALL`) la pone `VisualizerView` ENCIMA del dibujo y crece igual.
   Paletas: Carátula, Neón, Lavanda, Fuego, Aurora, Hielo, Atardecer, Blanco y "Mi color"
   (CUSTOM: tono `vizCustomHue` 0–360 e intensidad `vizCustomSat` 0–1, elegidos con dos barras
   en `Sheet.Visualizer`; se guardan al soltar con `setVizCustom`). Se guardan en Ajustes

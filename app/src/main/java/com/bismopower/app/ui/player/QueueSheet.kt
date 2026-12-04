@@ -51,8 +51,6 @@ import com.bismopower.app.ui.theme.T
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private val SheetColor = Color(0xF2121622)
-
 /** Alto fijo de cada fila de la cola (lo necesita el reordenar arrastrando). */
 private val QUEUE_ROW = 60.dp
 
@@ -74,6 +72,7 @@ fun QueueSheet(
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val ink = LocalPlayerInk.current
     val dragY = remember { Animatable(0f) }
     // Abre con la canción actual a la vista (dos filas por encima para dar contexto).
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (currentIndex - 2).coerceAtLeast(0))
@@ -84,7 +83,7 @@ fun QueueSheet(
             .fillMaxHeight(0.78f)
             .offset { IntOffset(0, dragY.value.roundToInt()) }
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-            .background(SheetColor)
+            .background(ink.sheet)
             .navigationBarsPadding(),
     ) {
         // Cabecera: es la parte que se arrastra para cerrar.
@@ -108,27 +107,27 @@ fun QueueSheet(
                 Modifier
                     .size(width = 38.dp, height = 4.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.3f)),
+                    .background(ink.text.copy(alpha = 0.3f)),
             )
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Cola", style = T.h2, color = Color.White)
+                    Text("Cola", style = T.h2, color = ink.text)
                     Text(
                         if (items.size == 1) "1 canción" else "${items.size} canciones",
                         style = T.tiny,
-                        color = Color.White.copy(alpha = 0.6f),
+                        color = ink.text.copy(alpha = 0.6f),
                     )
                 }
                 Icon(
                     BI.Close,
                     "Cerrar la cola",
-                    tint = Color.White,
+                    tint = ink.text,
                     modifier =
                         Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.1f))
+                            .background(ink.text.copy(alpha = 0.1f))
                             .clickable { onClose() }
                             .padding(9.dp),
                 )
@@ -147,7 +146,7 @@ fun QueueSheet(
                         .reorderItem(reorder, pos, order.size)
                         .background(
                             when {
-                                reorder.from == pos -> Color(0xFF232A3B)
+                                reorder.from == pos -> ink.lifted
                                 current -> accent.copy(alpha = 0.14f)
                                 else -> Color.Transparent
                             },
@@ -170,7 +169,7 @@ fun QueueSheet(
                         Text(
                             item.title,
                             style = T.title,
-                            color = if (current) accent else Color.White,
+                            color = if (current) accent else ink.text,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -178,7 +177,7 @@ fun QueueSheet(
                             Text(
                                 item.artist,
                                 style = T.small,
-                                color = Color.White.copy(alpha = 0.6f),
+                                color = ink.text.copy(alpha = 0.6f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -190,7 +189,7 @@ fun QueueSheet(
                         Icon(
                             BI.Close,
                             "Quitar de la cola",
-                            tint = Color.White.copy(alpha = 0.55f),
+                            tint = ink.text.copy(alpha = 0.55f),
                             modifier =
                                 Modifier
                                     .size(36.dp)
@@ -202,7 +201,7 @@ fun QueueSheet(
                     Icon(
                         BI.Grip,
                         "Arrastra para mover ${item.title}",
-                        tint = Color.White.copy(alpha = 0.55f),
+                        tint = ink.text.copy(alpha = 0.55f),
                         modifier =
                             Modifier
                                 .size(44.dp)

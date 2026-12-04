@@ -708,7 +708,7 @@ private fun ColumnScope.VisualizerSheet(sheet: Sheet.Visualizer) {
                                     size = androidx.compose.ui.geometry.Size(side, side),
                                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx()),
                                 )
-                            CoverMode.NONE -> Unit
+                            CoverMode.NONE, CoverMode.BALL -> Unit
                         }
                         drawViz(s, PreviewFrame, colors, 0f)
                     }

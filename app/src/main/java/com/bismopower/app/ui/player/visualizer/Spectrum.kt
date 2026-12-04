@@ -4,6 +4,7 @@ import com.bismopower.app.audio.AudioAnalyzer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -38,6 +39,22 @@ interface VizFrame {
      * quieto en pausa. Lo usan los estilos que giran (Eclipse, Aura, Línea).
      */
     val spin: Float
+
+    /**
+     * Forma del bajo para la Bola: [BASS_POINTS] valores de 20 Hz (arriba) a 130 Hz (abajo).
+     * [bassAt] (0) es la de ahora y las siguientes son las de cuadros anteriores (las capas de
+     * colores van atrasadas). Solo se calcula si el estilo lo pide ([Spectrum.wantBass]).
+     */
+    fun bassAt(age: Int): FloatArray
+
+    /** Qué tan fuerte pega el bajo en este momento (0 a ~1): hace crecer la bola y el disco. */
+    val beat: Float
+
+    /** Avance de las partículas 3D: crece más rápido cuanto más fuerte es el bajo. */
+    val rush: Float
+
+    /** Fase del bamboleo de las partículas (también se acelera con el bajo). */
+    val wobble: Float
 }
 
 /**
@@ -61,6 +78,29 @@ class Spectrum(
         private set
     override var spin = 0f
         private set
+
+    // ---- Bajo para la Bola, el Eclipse y el Prisma (FFT grande, solo si el estilo lo usa)
+
+    /** Lo pone el visualizador: true mientras el estilo elegido usa [bassAt], [beat] o [rush]. */
+    var wantBass = false
+    private val bassSamples by lazy { FloatArray(BASS_N) }
+    private val bassRe by lazy { FloatArray(BASS_N) }
+    private val bassIm by lazy { FloatArray(BASS_N) }
+    private val bassAmp = FloatArray(BASS_POINTS)
+    private val bassDb = FloatArray(BASS_POINTS)
+    private val bassNow = FloatArray(BASS_POINTS)
+    private val bassTmp = FloatArray(BASS_POINTS)
+    private val bassHistory = Array(BASS_HISTORY) { FloatArray(BASS_POINTS) }
+    private var bassHead = 0
+    private var sinceBass = 0.0
+    override var beat = 0f
+        private set
+    override var rush = 0f
+        private set
+    override var wobble = 0f
+        private set
+
+    override fun bassAt(age: Int): FloatArray = bassHistory[((bassHead - age.coerceIn(0, BASS_HISTORY - 1)) % BASS_HISTORY + BASS_HISTORY) % BASS_HISTORY]
 
     /** Qué tanto se mueve todo; cuando llega a casi 0 con la música en pausa, se puede dejar de dibujar. */
     var level = 0f
@@ -103,6 +143,8 @@ class Spectrum(
             raw.fill(0f)
         }
 
+        if (wantBass) stepBass(dt, active, rate)
+
         // Suavizado: sube rápido, baja despacio. Las marcas de pico caen solas.
         val up = min(1.0, dt * 28).toFloat()
         val down = min(1.0, dt * 7).toFloat()
@@ -142,6 +184,94 @@ class Spectrum(
         level = sum / BANDS + peaks.average().toFloat()
     }
 
+    /**
+     * El bajo se mide a ritmo fijo (60 veces por segundo) aunque la pantalla vaya a 90 o 120 Hz,
+     * así las capas de colores se atrasan siempre lo mismo y las partículas van a la misma velocidad.
+     */
+    private fun stepBass(
+        dt: Double,
+        active: Boolean,
+        rate: Int,
+    ) {
+        sinceBass += dt
+        if (sinceBass < BASS_STEP) return
+        var steps = 0
+        while (sinceBass >= BASS_STEP && steps < 3) {
+            sinceBass -= BASS_STEP
+            steps++
+        }
+        if (sinceBass > BASS_STEP) sinceBass = 0.0
+        if (active) {
+            analyzer.copy(playhead.toLong(), bassSamples)
+            measureBass(rate)
+        } else {
+            bassNow.fill(0f)
+        }
+        repeat(steps) {
+            // Suavizado en el tiempo (casi nada, como el analizador del navegador que usan los videos).
+            for (j in 0 until BASS_POINTS) bassAmp[j] = 0.1f * bassAmp[j] + 0.9f * bassNow[j]
+            shapeBass()
+            rush += if (active) max(beat, 0.12f) else 0.02f
+            wobble += 0.025f + 0.375f * beat
+        }
+    }
+
+    /** FFT de 16384 muestras (ventana Blackman) y amplitud en [BASS_POINTS] puntos entre 20 y 130 Hz. */
+    private fun measureBass(rate: Int) {
+        val w = BLACKMAN
+        for (i in 0 until BASS_N) {
+            bassRe[i] = bassSamples[i] * w[i]
+            bassIm[i] = 0f
+        }
+        fft(bassRe, bassIm)
+        val binHz = rate.toFloat() / BASS_N
+        val scale = 2f / BLACKMAN_SUM
+        for (j in 0 until BASS_POINTS) {
+            val hz = 20f + j * 110f / (BASS_POINTS - 1)
+            val x = hz / binHz
+            val k = x.toInt().coerceIn(0, BASS_N / 2 - 2)
+            val f = x - k
+            val a = sqrt(bassRe[k] * bassRe[k] + bassIm[k] * bassIm[k])
+            val b = sqrt(bassRe[k + 1] * bassRe[k + 1] + bassIm[k + 1] * bassIm[k + 1])
+            bassNow[j] = (a * (1 - f) + b * f) * scale
+        }
+    }
+
+    /**
+     * Convierte la amplitud en la forma. La FORMA se mide contra el bajo más fuerte de este momento
+     * (así nunca se vuelve un círculo aunque todo suene al tope) y el TAMAÑO depende de qué tan
+     * fuerte es ese bajo. Luego se rellena el espacio entre las puntas y se suaviza un poco.
+     */
+    private fun shapeBass() {
+        var top = -200f
+        for (j in 0 until BASS_POINTS) {
+            bassDb[j] = 20f * log10(bassAmp[j] + 1e-9f)
+            top = max(top, bassDb[j])
+        }
+        val loud = ((top - BASS_LO_DB) / (BASS_HI_DB - BASS_LO_DB)).coerceIn(0f, 1f)
+        for (j in 0 until BASS_POINTS) {
+            bassTmp[j] = ((bassDb[j] - (top - BASS_RANGE_DB)) / BASS_RANGE_DB).coerceIn(0f, 1f).pow(1.4f)
+        }
+        bassHead = (bassHead + 1) % BASS_HISTORY
+        val out = bassHistory[bassHead]
+        // Relleno: la misma forma muy suavizada (campana de ±9 puntos).
+        for (j in 0 until BASS_POINTS) {
+            var wide = 0f
+            for (k in -9..9) wide += bassTmp[(j + k).coerceIn(0, BASS_POINTS - 1)] * GAUSS[k + 9]
+            bassDb[j] = max(bassTmp[j], min(1f, wide * 0.9f)) * loud
+        }
+        var sum = 0f
+        for (j in 0 until BASS_POINTS) {
+            val a = bassDb[(j - 1).coerceAtLeast(0)]
+            val c = bassDb[(j + 1).coerceAtMost(BASS_POINTS - 1)]
+            out[j] = (a + bassDb[j] + c) / 3f
+            sum += out[j]
+        }
+        val avg = sum / BASS_POINTS
+        val t = 1.2f
+        beat = ((-avg.pow(t) + t * avg) / (t - 1f)).coerceAtLeast(0f).pow(0.8f)
+    }
+
     private fun analyze(rate: Int) {
         for (i in 0 until N) {
             re[i] = samples[i] * HANN[i]
@@ -175,6 +305,27 @@ class Spectrum(
         const val MAX_HZ = 16_000f
 
         private val HANN = FloatArray(N) { (0.5 - 0.5 * cos(2 * PI * it / (N - 1))).toFloat() }
+
+        const val BASS_N = 16384
+        const val BASS_POINTS = 48
+        const val BASS_HISTORY = 8
+        private const val BASS_STEP = 1.0 / 60.0
+        private const val BASS_LO_DB = -34f
+        private const val BASS_HI_DB = -20f
+        private const val BASS_RANGE_DB = 18f
+
+        private val BLACKMAN by lazy {
+            FloatArray(BASS_N) {
+                val x = 2 * PI * it / (BASS_N - 1)
+                (0.42 - 0.5 * cos(x) + 0.08 * cos(2 * x)).toFloat()
+            }
+        }
+        private val BLACKMAN_SUM by lazy { BLACKMAN.sum() }
+        private val GAUSS =
+            FloatArray(19) { exp(-((it - 9) * (it - 9)) / (2f * 16f)) }.let { g ->
+                val s = g.sum()
+                FloatArray(19) { g[it] / s }
+            }
 
         /** FFT de base 2 en el mismo lugar (Cooley–Tukey). */
         fun fft(
@@ -243,4 +394,21 @@ object PreviewFrame : VizFrame {
     override val historySize = Spectrum.HISTORY
     override val energy = 0.6f
     override val spin = 1.3f
+
+    // Una forma de bajo con "orejas" arriba y alas a los lados, como un golpe fuerte.
+    private val bass =
+        Array(Spectrum.BASS_HISTORY) { a ->
+            FloatArray(Spectrum.BASS_POINTS) { j ->
+                val t = j / (Spectrum.BASS_POINTS - 1f)
+                val ears = 0.9f * exp(-((t - 0.08f) * (t - 0.08f)) / 0.006f)
+                val wings = 0.62f * exp(-((t - 0.45f) * (t - 0.45f)) / 0.02f)
+                (0.32f + ears + wings - t * 0.18f).coerceIn(0f, 1f) * (1f - a * 0.04f)
+            }
+        }
+
+    override fun bassAt(age: Int): FloatArray = bass[age.coerceIn(0, bass.lastIndex)]
+
+    override val beat = 0.7f
+    override val rush = 60f
+    override val wobble = 4f
 }

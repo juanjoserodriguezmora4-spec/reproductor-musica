@@ -69,6 +69,7 @@ fun VisualizerView(
     val analyzer = LocalContext.current.container.audioEffects.analyzer
     val spectrum = remember { Spectrum(analyzer) }
     val playing by rememberUpdatedState(isPlaying)
+    val usesBass by rememberUpdatedState(style.bass)
     var frame by remember { mutableLongStateOf(0L) }
     var spin by remember { mutableFloatStateOf(0f) }
     var seconds by remember { mutableFloatStateOf(0f) }
@@ -79,6 +80,7 @@ fun VisualizerView(
             withFrameNanos { t ->
                 val dt = if (last == 0L) 0f else ((t - last) / 1e9f).coerceIn(0f, 0.1f)
                 last = t
+                spectrum.wantBass = usesBass
                 spectrum.update(t, playing)
                 seconds += dt
                 if (playing) spin = (spin + dt * 360f / 24f) % 360f // una vuelta cada 24 s, como un disco lento
@@ -158,12 +160,32 @@ fun VisualizerView(
                             .background(Color.Black.copy(alpha = style.scrim)),
                     )
                 }
-            CoverMode.NONE -> Unit
+            CoverMode.NONE, CoverMode.BALL -> Unit
         }
 
         Canvas(Modifier.fillMaxSize()) {
             frame.let { }
             drawViz(style, spectrum, colors, seconds)
+        }
+
+        // Bola: la carátula va encima del dibujo y crece con el bajo, igual que la bola.
+        if (style.cover == CoverMode.BALL) {
+            val sidePx = with(LocalDensity.current) { side.toPx() }
+            val maxR = ballMaxRadius(sidePx)
+            Thumb(
+                artwork,
+                artKey,
+                Modifier
+                    .size(side * (2f * maxR / sidePx))
+                    .graphicsLayer {
+                        frame.let { }
+                        val k = ballRadius(sidePx, spectrum.beat) / maxR
+                        scaleX = k
+                        scaleY = k
+                    }.clip(CircleShape),
+                corner = side,
+                icon = BI.Music,
+            )
         }
 
         AnimatedVisibility(

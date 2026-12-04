@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -18,6 +19,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
@@ -25,8 +27,11 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** Cómo se muestra la carátula detrás del visualizador. */
-enum class CoverMode { NONE, CIRCLE, SQUARE }
+/**
+ * Cómo se muestra la carátula. NONE/CIRCLE/SQUARE van detrás del dibujo; BALL va encima, en el
+ * centro de la Bola, y crece con el bajo ([ballRadius]).
+ */
+enum class CoverMode { NONE, CIRCLE, SQUARE, BALL }
 
 /**
  * Estilos del visualizador. [coverSize] es el tamaño de la carátula respecto al lado menor del
@@ -38,10 +43,13 @@ enum class VizStyle(
     val cover: CoverMode,
     val coverSize: Float = 0f,
     val scrim: Float = 0f,
+    /** true = usa el bajo medido con la FFT grande ([VizFrame.bassAt], [VizFrame.beat], [VizFrame.rush]). */
+    val bass: Boolean = false,
 ) {
     HALO("HALO", "Halo", CoverMode.CIRCLE, coverSize = 0.52f),
-    ECLIPSE("ECLIPSE", "Eclipse", CoverMode.NONE),
-    PRISM("PRISM", "Prisma", CoverMode.NONE),
+    ECLIPSE("ECLIPSE", "Eclipse", CoverMode.NONE, bass = true),
+    PRISM("PRISM", "Prisma", CoverMode.NONE, bass = true),
+    BALL("BALL", "Bola", CoverMode.BALL, bass = true),
     AURA("AURA", "Aura", CoverMode.CIRCLE, coverSize = 0.44f),
     LINE("LINE", "Línea", CoverMode.SQUARE, coverSize = 1f, scrim = 0.35f),
     BARS("BARS", "Barras", CoverMode.SQUARE, coverSize = 1f, scrim = 0.45f),
@@ -159,6 +167,7 @@ fun DrawScope.drawViz(
         VizStyle.HALO -> halo(f, colors, time)
         VizStyle.ECLIPSE -> eclipse(f, colors, time)
         VizStyle.PRISM -> prism(f, time)
+        VizStyle.BALL -> ball(f)
         VizStyle.AURA -> aura(f, colors, time)
         VizStyle.LINE -> line(f, colors)
         VizStyle.BARS -> bars(f, colors)
@@ -389,15 +398,17 @@ private fun DrawScope.eclipse(
     time: Float,
 ) {
     val m = min(size.width, size.height)
-    val r0 = m * 0.27f
+    // El disco late con el bajo (crece hasta un 7 %).
+    val r0 = m * 0.27f * (1f + 0.07f * f.beat)
     val out = m / 2f
     // Graves con más "golpe": a la fuerza de los graves se suma cuánto suben sobre su promedio
-    // lento, así cada bombo se nota aunque la canción sea fuerte todo el tiempo.
+    // lento, así cada bombo se nota aunque la canción sea fuerte todo el tiempo; y encima, la
+    // fuerza del bajo medida con la FFT grande ([VizFrame.beat]), que sigue mejor cada golpe.
     var slowBass = 0f
     for (i in 0 until 8) slowBass += f.slow[i]
     slowBass /= 8f
     val kick = (f.energy - slowBass).coerceAtLeast(0f)
-    val bass = min(1.3f, f.energy * 1.15f + kick * 1.6f)
+    val bass = min(1.35f, min(1.3f, f.energy * 1.15f + kick * 1.6f) * 0.75f + f.beat * 0.55f)
     drawIntoCanvas { it.saveLayer(Rect(center.x - out, center.y - out, center.x + out, center.y + out), Paint()) }
     // 1) Colores alrededor.
     val hues =
@@ -444,7 +455,8 @@ private fun DrawScope.eclipse(
     drawCircle(Brush.radialGradient(*mask.toTypedArray(), center = center, radius = out), radius = out, blendMode = BlendMode.DstIn)
     drawIntoCanvas { it.restore() }
 
-    particles(r0, f, time, alpha = 0.55f, dotSize = 0.8f)
+    // Partículas que vienen hacia la pantalla, del color de la luz que tienen detrás.
+    particles3d(r0, f) { a -> lerp(colors.at(0.5f + 0.42f * sin(a - f.spin * 0.3f)), Color.White, 0.35f) }
     drawCircle(Color(0xFF020306), radius = r0)
 }
 
@@ -481,13 +493,13 @@ private fun DrawScope.prism(
     time: Float,
 ) {
     val m = min(size.width, size.height)
-    val r0 = m * 0.27f
+    val r0 = m * 0.27f * (1f + 0.07f * f.beat)
     val out = m / 2f
     var slowBass = 0f
     for (i in 0 until 8) slowBass += f.slow[i]
     slowBass /= 8f
     val kick = (f.energy - slowBass).coerceAtLeast(0f)
-    val bass = min(1.3f, f.energy * 1.15f + kick * 1.6f)
+    val bass = min(1.35f, min(1.3f, f.energy * 1.15f + kick * 1.6f) * 0.75f + f.beat * 0.55f)
 
     // Ángulo (radianes) e intensidad de cada foco en este cuadro.
     val n = PRISM_LIGHTS.size
@@ -497,13 +509,16 @@ private fun DrawScope.prism(
         var v = 0f
         for (i in l.from until l.to) v += f.bands[i]
         v = min(1f, v / (l.to - l.from) * l.gain)
-        if (l.kick) v = min(1f, v * 0.6f + kick * 2f)
+        // El blanco casi solo destella con el bombo (antes tapaba un tercio del aro todo el tiempo).
+        if (l.kick) v = min(1f, v * 0.3f + kick * 2.5f)
         angles[k] = l.angle * PI.toFloat() / 180f + time * 0.2f + f.spin * 0.04f + 0.1f * sin(time * 0.5f + k * 1.7f)
-        power[k] = 0.5f + v * 0.55f
+        power[k] = if (l.kick) 0.3f + v * 0.7f else 0.5f + v * 0.55f
     }
 
     drawIntoCanvas { it.saveLayer(Rect(center.x - out, center.y - out, center.x + out, center.y + out), Paint()) }
-    // 1) Colores alrededor: cada punto mezcla los focos cercanos (más peso al más cercano).
+    // 1) Colores alrededor: cada punto mezcla los focos cercanos (más peso al más cercano). La
+    //    mezcla es angosta para que cada luz conserve su color (si no, rojo + verde daba oliva) y
+    //    el blanco pesa menos para no lavar los colores.
     val steps = 96
     val ring =
         Array(steps + 1) { j ->
@@ -515,7 +530,7 @@ private fun DrawScope.prism(
             var p = 0f
             for (k in 0 until n) {
                 val d = abs(((a - angles[k]) % TWO_PI + 3f * PI.toFloat()) % TWO_PI - PI.toFloat())
-                val w = exp(-(d / 0.58f) * (d / 0.58f)).pow(1.25f) + 1e-6f
+                val w = exp(-(d / 0.4f) * (d / 0.4f)).pow(1.25f) * (if (PRISM_LIGHTS[k].kick) 0.55f else 1f) + 1e-6f
                 val c = PRISM_LIGHTS[k].color
                 ws += w
                 r += c.red * w
@@ -530,11 +545,11 @@ private fun DrawScope.prism(
     PRISM_LIGHTS.forEachIndexed { k, l ->
         val pw = power[k]
         val p = Offset(center.x + cos(angles[k]) * r0 * 0.8f, center.y + sin(angles[k]) * r0 * 0.8f)
-        val reach = r0 * (0.6f + pw * 0.55f)
+        val reach = r0 * (if (l.kick) 0.4f + pw * 0.5f else 0.6f + pw * 0.55f)
         drawCircle(
             Brush.radialGradient(
-                0f to lerp(l.color, Color.White, 0.3f).copy(alpha = (pw * 0.8f).coerceAtMost(1f)),
-                0.45f to l.color.copy(alpha = (pw * 0.5f).coerceAtMost(1f)),
+                0f to lerp(l.color, Color.White, 0.12f).copy(alpha = (pw * 0.6f).coerceAtMost(1f)),
+                0.45f to l.color.copy(alpha = (pw * 0.42f).coerceAtMost(1f)),
                 1f to l.color.copy(alpha = 0f),
                 center = p,
                 radius = reach,
@@ -579,7 +594,183 @@ private fun DrawScope.prism(
     drawCircle(Brush.radialGradient(*mask.toTypedArray(), center = center, radius = out), radius = out, blendMode = BlendMode.DstIn)
     drawIntoCanvas { it.restore() }
 
+    // Partículas del color del foco más cercano.
+    particles3d(r0, f) { a ->
+        var best = 0
+        var bestD = 9f
+        for (k in 0 until n) {
+            val d = abs(((a - angles[k]) % TWO_PI + 3f * PI.toFloat()) % TWO_PI - PI.toFloat())
+            if (d < bestD) {
+                bestD = d
+                best = k
+            }
+        }
+        lerp(PRISM_LIGHTS[best].color, Color.White, 0.25f)
+    }
     drawCircle(Color(0xFF020306), radius = r0)
+}
+
+// ---------------------------------------------------------------- Partículas 3D y Bola
+
+/** Números al azar fijos por partícula (11 por cada una), calculados una sola vez. */
+private const val P3D = 260
+private val P3D_HASH by lazy { FloatArray(P3D * 11) { fract(sin((it / 11) * 12.9898f + (it % 11) * 78.233f) * 43758.547f) } }
+
+/**
+ * Partículas en un cono que viene hacia la pantalla: nacen lejos (chiquitas, cerca del centro) y
+ * se agrandan y abren al acercarse. Avanzan con [VizFrame.rush], que crece más rápido cuando pega
+ * el bajo: con cada golpe aceleran y en las partes suaves se frenan. Las que caen dentro del disco
+ * de radio [r] no se dibujan. [colorAt] da el color según el ángulo (radianes, 0 = derecha).
+ */
+private inline fun DrawScope.particles3d(
+    r: Float,
+    f: VizFrame,
+    colorAt: (Float) -> Color,
+) {
+    val m = min(size.width, size.height)
+    val u = m / 1080f
+    val screen = (m / 2f) / 0.41421357f // tan(22,5°): cámara de 45° de ángulo
+    val h = P3D_HASH
+    for (i in 0 until P3D) {
+        val o = i * 11
+        val th = h[o + 1] * TWO_PI
+        val rr = 10f + 110f * h[o + 2]
+        val sp = 1.1f + 0.35f * h[o + 3]
+        val z = (h[o + 4] * 200f + f.rush * sp) % 200f
+        val dist = 200f - z
+        if (dist < 3f) continue
+        val ps = 0.1f + 0.15f * h[o + 5]
+        val pa = 0.05f + 0.35f * h[o + 6]
+        val wx = sin(TWO_PI * (h[o + 7] + f.wobble * ps)) * pa * 6f
+        val wy = cos(TWO_PI * (h[o + 8] + f.wobble * ps)) * pa * 6f
+        val x = rr * cos(th) / 200f * z + wx
+        val y = rr * sin(th) / 200f * z + wy
+        val sx = center.x + x / dist * screen
+        val sy = center.y + y / dist * screen
+        if (sx < -20f || sx > size.width + 20f || sy < -20f || sy > size.height + 20f) continue
+        val dx = sx - center.x
+        val dy = sy - center.y
+        if (dx * dx + dy * dy < r * r) continue
+        val dot = min(40f, 100f * (8f + 5f * h[o + 9]) / dist) * u * 0.55f
+        val alpha = ((0.85f + 0.15f * h[o + 10]) * min(1f, z / 40f)).coerceIn(0f, 1f)
+        val c = colorAt(atan2(dy, dx))
+        val p = Offset(sx, sy)
+        drawCircle(c, radius = dot, center = p, alpha = alpha * 0.3f)
+        drawCircle(lerp(c, Color.White, 0.6f), radius = dot * 0.45f, center = p, alpha = alpha)
+    }
+}
+
+/** Radio de la bola (donde va la carátula) en un área de lado [side]: crece hasta un 25 % con el bajo. */
+fun ballRadius(
+    side: Float,
+    beat: Float,
+): Float = side * (240f + beat * 60f) / 1080f
+
+/** Radio de la bola con el bajo al máximo (para el tamaño de la carátula). */
+fun ballMaxRadius(side: Float): Float = ballRadius(side, 1f)
+
+/** Capas de la Bola, de adelante (blanca, la de ahora) hacia atrás (más atrasadas y estiradas). */
+private val BALL_COLORS =
+    listOf(
+        Color.White,
+        Color(0xFFFFE600),
+        Color(0xFFFF2A2A),
+        Color(0xFFFF5AD9),
+        Color(0xFF6A3CFF),
+        Color(0xFF1F5CFF),
+        Color(0xFF2AD4FF),
+        Color(0xFF2BFF6E),
+    )
+private val BALL_GROW = floatArrayOf(0f, 0.08f, 0.16f, 0.24f, 0.32f, 0.4f, 0.48f, 0.56f)
+private val BALL_SMOOTH = intArrayOf(0, 1, 2, 2, 3, 3, 4, 5)
+private val ballPath = Path()
+private val ballValues = FloatArray(Spectrum.BASS_POINTS)
+private val ballX = FloatArray(Spectrum.BASS_POINTS * 2)
+private val ballY = FloatArray(Spectrum.BASS_POINTS * 2)
+
+/**
+ * Estilo de los videos de música electrónica (tipo Trap Nation, con código propio): una bola con
+ * la carátula y alrededor la forma del bajo (20–130 Hz) en espejo, con el bajo más grave arriba
+ * (las "orejas"). Detrás van 7 capas de colores, cada una un cuadro más atrasada, más suave y más
+ * estirada en los picos, así el arcoíris se abre en cada golpe. Las partículas vienen hacia la
+ * pantalla y aceleran con el bajo.
+ */
+private fun DrawScope.ball(f: VizFrame) {
+    val m = min(size.width, size.height)
+    val u = m / 1080f
+    val r = ballRadius(m, f.beat)
+    particles3d(r, f) { Color.White }
+    for (s in BALL_COLORS.indices.reversed()) {
+        smoothInto(f.bassAt(s), BALL_SMOOTH[s], ballValues)
+        ballOutline(r, BALL_GROW[s], u)
+        val c = BALL_COLORS[s]
+        drawPath(ballPath, c, alpha = 0.10f, style = Stroke(26f * u, join = StrokeJoin.Round))
+        drawPath(ballPath, c, alpha = 0.22f, style = Stroke(12f * u, join = StrokeJoin.Round))
+        drawPath(ballPath, c)
+    }
+    // La carátula va encima (la pone el visualizador); esto se ve en las miniaturas.
+    drawCircle(Color(0xFF2A2A30), radius = r)
+}
+
+/** Promedio con pesos en triángulo de ±[width] puntos (0 = copia tal cual). */
+private fun smoothInto(
+    v: FloatArray,
+    width: Int,
+    out: FloatArray,
+) {
+    val n = v.size
+    for (i in 0 until n) {
+        if (width == 0) {
+            out[i] = v[i]
+            continue
+        }
+        var sum = 0f
+        var ws = 0f
+        for (k in -width..width) {
+            val g = (width + 1 - abs(k)).toFloat()
+            sum += v[(i + k).coerceIn(0, n - 1)] * g
+            ws += g
+        }
+        out[i] = sum / ws
+    }
+}
+
+/**
+ * Contorno cerrado de una capa en [ballPath]: el lado derecho de arriba (20 Hz) a abajo (130 Hz)
+ * y el izquierdo en espejo, unido con curvas que pasan por los puntos medios (queda redondeado).
+ */
+private fun DrawScope.ballOutline(
+    r: Float,
+    grow: Float,
+    u: Float,
+) {
+    val v = ballValues
+    val n = v.size
+    for (i in 0 until n) {
+        val a = PI.toFloat() * i / (n - 1) - PI.toFloat() / 2f
+        val x = v[i]
+        val rr = r + 4f * u + x * (1f + grow) * 125f * u + grow * 30f * u * x * x
+        ballX[i] = cos(a) * rr
+        ballY[i] = sin(a) * rr
+    }
+    // Lado izquierdo: de abajo hacia arriba, sin repetir los dos extremos.
+    var count = n
+    for (i in n - 2 downTo 1) {
+        ballX[count] = -ballX[i]
+        ballY[count] = ballY[i]
+        count++
+    }
+    val cx = center.x
+    val cy = center.y
+    ballPath.reset()
+    for (j in 0..count) {
+        val p = j % count
+        val q = (j + 1) % count
+        val mx = (ballX[p] + ballX[q]) / 2f
+        val my = (ballY[p] + ballY[q]) / 2f
+        if (j == 0) ballPath.moveTo(cx + mx, cy + my) else ballPath.quadraticTo(cx + ballX[p], cy + ballY[p], cx + mx, cy + my)
+    }
+    ballPath.close()
 }
 
 // ---------------------------------------------------------------- Aura

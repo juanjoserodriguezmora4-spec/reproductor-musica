@@ -59,6 +59,9 @@ fun WaveSeekBar(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
+    val ink = LocalPlayerInk.current
+    // Parte que falta por sonar: tenue sobre el fondo (blanca en oscuro, oscura en claro).
+    val rest = ink.text.copy(alpha = if (ink.dark) 0.28f else 0.2f)
     val heights = remember(trackKey) { waveFor(trackKey) }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
@@ -110,8 +113,8 @@ fun WaveSeekBar(
                 val color =
                     when {
                         x + barW <= played -> accent
-                        x < played -> lerpColor(Color.White.copy(alpha = 0.28f), accent, (played - x) / barW)
-                        else -> Color.White.copy(alpha = 0.28f)
+                        x < played -> lerpColor(rest, accent, (played - x) / barW)
+                        else -> rest
                     }
                 drawRoundRect(
                     color = color,
@@ -133,7 +136,7 @@ fun WaveSeekBar(
                     .background(accent)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Text(fmtDuration((dragFraction * durationMs).toLong()), style = T.label, color = Color.Black.copy(alpha = 0.85f))
+                Text(fmtDuration((dragFraction * durationMs).toLong()), style = T.label, color = ink.onAccent)
             }
         }
     }

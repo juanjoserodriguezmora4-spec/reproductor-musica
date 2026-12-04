@@ -65,6 +65,10 @@ private sealed interface LyricsState {
     ) : LyricsState
 }
 
+/** Colores del reproductor (tema claro u oscuro). */
+private val ink: PlayerInk
+    @Composable get() = LocalPlayerInk.current
+
 /**
  * Letra de la canción en el lugar de la carátula.
  *
@@ -97,7 +101,7 @@ fun LyricsView(
     Box(modifier, contentAlignment = Alignment.Center) {
         when (val s = state) {
             LyricsState.Loading ->
-                CircularProgressIndicator(Modifier.size(26.dp), color = Color.White.copy(alpha = 0.7f), strokeWidth = 2.dp)
+                CircularProgressIndicator(Modifier.size(26.dp), color = ink.text.copy(alpha = 0.7f), strokeWidth = 2.dp)
             LyricsState.Missing ->
                 NoLyrics(
                     accent = accent,
@@ -119,11 +123,11 @@ fun LyricsView(
                         .align(Alignment.TopEnd)
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.28f))
+                        .background(ink.chip)
                         .clickable { onEdit() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(BI.Edit, "Editar la letra", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+                    Icon(BI.Edit, "Editar la letra", tint = ink.text.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -165,9 +169,9 @@ private fun SyncedLyrics(
             val isCurrent = i == current
             val color by animateColorAsState(
                 when {
-                    isCurrent -> Color.White
-                    i < current -> Color.White.copy(alpha = 0.38f)
-                    else -> Color.White.copy(alpha = 0.6f)
+                    isCurrent -> ink.text
+                    i < current -> ink.text.copy(alpha = 0.38f)
+                    else -> ink.text.copy(alpha = 0.6f)
                 },
                 tween(250),
                 label = "lineColor",
@@ -202,7 +206,7 @@ private fun PlainLyrics(lyrics: Lyrics) {
             Text(
                 "Esta letra no tiene tiempos, así que no avanza con la canción.",
                 style = T.tiny,
-                color = Color.White.copy(alpha = 0.5f),
+                color = ink.text.copy(alpha = 0.5f),
                 modifier = Modifier.padding(bottom = 12.dp),
             )
         }
@@ -210,7 +214,7 @@ private fun PlainLyrics(lyrics: Lyrics) {
             Text(
                 line.text,
                 style = T.body.copy(fontSize = 17.sp, lineHeight = 25.sp),
-                color = Color.White.copy(alpha = 0.88f),
+                color = ink.text.copy(alpha = 0.88f),
             )
         }
     }
@@ -223,15 +227,15 @@ private fun NoLyrics(
     onRetry: () -> Unit,
 ) {
     Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(BI.Lyrics, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(34.dp))
+        Icon(BI.Lyrics, null, tint = ink.text.copy(alpha = 0.6f), modifier = Modifier.size(34.dp))
         Spacer(Modifier.height(12.dp))
-        Text("Esta canción no tiene letra", style = T.h2, color = Color.White)
+        Text("Esta canción no tiene letra", style = T.h2, color = ink.text)
         Spacer(Modifier.height(6.dp))
         Text(
             "Copia la letra de cualquier página y pégala aquí. También sirve un archivo .lrc en tu " +
                 "carpeta de letras (Ajustes → Carpeta de letras).",
             style = T.small,
-            color = Color.White.copy(alpha = 0.6f),
+            color = ink.text.copy(alpha = 0.6f),
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(16.dp))
@@ -243,15 +247,15 @@ private fun NoLyrics(
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(BI.Paste, null, tint = Color.White, modifier = Modifier.size(17.dp))
+            Icon(BI.Paste, null, tint = ink.onAccent, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Pegar la letra", style = T.label, color = Color.White)
+            Text("Pegar la letra", style = T.label, color = ink.onAccent)
         }
         Spacer(Modifier.height(6.dp))
         Text(
             "Buscar otra vez",
             style = T.label,
-            color = Color.White,
+            color = ink.text,
             modifier =
                 Modifier
                     .clickable { onRetry() }
