@@ -694,7 +694,7 @@ private fun ColumnScope.VisualizerSheet(sheet: Sheet.Visualizer) {
                             .fillMaxWidth()
                             .aspectRatio(1f)
                             .clip(Corners.button)
-                            .background(Color(0xFF050507))
+                            .background(if (c.dark) Color(0xFF050507) else Color(0xFFF3F4F8))
                             .border(if (on) 2.dp else 0.dp, if (on) c.accent else Color.Transparent, Corners.button)
                             .padding(6.dp),
                     ) {
@@ -710,7 +710,7 @@ private fun ColumnScope.VisualizerSheet(sheet: Sheet.Visualizer) {
                                 )
                             CoverMode.NONE, CoverMode.BALL -> Unit
                         }
-                        drawViz(s, PreviewFrame, colors, 0f)
+                        drawViz(s, PreviewFrame, colors, 0f, light = !c.dark)
                     }
                     Text(s.label, style = T.tiny, color = if (on) c.accent else c.text, modifier = Modifier.padding(vertical = 4.dp))
                 }

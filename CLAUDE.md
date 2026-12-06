@@ -80,8 +80,16 @@ oscuro), con la carátula desenfocada de fondo (Android 12+) y el acento de la c
 controles. Los colores fijos del reproductor están en `PlayerInk` (`DarkInk`/`LightInk`,
 `LocalPlayerInk`, en `PlayerColors.kt`): texto, velo sobre la carátula, botones, hoja de la
 cola. En claro el velo es blanco y el acento se oscurece si es muy claro; en oscuro el velo es
-negro y el acento se aclara si es muy oscuro. Encima del acento va `ink.onAccent`. El
-visualizador es luz sobre negro: en el tema claro va dentro de un visor oscuro redondeado.
+negro y el acento se aclara si es muy oscuro. Encima del acento va `ink.onAccent`.
+Visualizador en el tema claro: SIN cuadro. `drawViz(light = true)` dibuja todo igual que en
+oscuro dentro de una capa con `LightPaint` (inversión "inteligente" = `invert(1)
+hue-rotate(180deg)` de CSS: salida = 1 − H·color; blanco→negro, negro→blanco, cada color
+conserva su tono, el alfa no cambia). Así Eclipse y Prisma quedan con bola blanca, las líneas y
+partículas negras y la Bola con los colores invertidos. El Halo en claro no lleva carátula: dibuja
+una bola (negra → blanca) en el centro. Línea y Barras usan velo blanco sobre la carátula. Las
+miniaturas de `Sheet.Visualizer` usan lo mismo. El usuario aprobó esto con vistas previas.
+Ecualizador en claro: visor casi blanco (`inkFor`), texto y rejilla con `c.text` (`fgFor`),
+acento oscurecido si es muy claro (`glowFor`) y tapas de los faders blancas con borde fino.
 
 | Dónde | Gesto | Acción |
 |---|---|---|

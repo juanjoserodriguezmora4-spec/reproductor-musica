@@ -228,8 +228,8 @@ fun PlayerScreen(
                             .fillMaxWidth(),
                 ) { mode ->
                     if (mode == "VIZ") {
-                        // Los dibujos del visualizador son luz sobre negro: en el tema claro van
-                        // dentro de un visor oscuro con esquinas redondeadas.
+                        // En el tema claro el visualizador se dibuja invertido (tinta oscura sobre
+                        // el fondo claro), sin cuadro: ver VisualizerView.
                         VisualizerView(
                             artwork = s.artwork,
                             artKey = s.artKey,
@@ -239,16 +239,7 @@ fun PlayerScreen(
                             onStyle = { st -> app.appScope.launch { app.settings.set(SettingsRepository.VIZ_STYLE, st.id) } },
                             onTap = { player.toggle() },
                             onOpenSettings = { sheets.open(Sheet.Visualizer(colors.accent)) },
-                            modifier =
-                                if (appDark) {
-                                    Modifier.fillMaxSize()
-                                } else {
-                                    Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .background(DarkInk.bg)
-                                        .padding(8.dp)
-                                },
+                            modifier = Modifier.fillMaxSize(),
                         )
                     } else if (mode == "LYRICS") {
                         LyricsView(

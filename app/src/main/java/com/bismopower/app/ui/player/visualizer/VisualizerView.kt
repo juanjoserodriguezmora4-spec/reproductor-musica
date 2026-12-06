@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.bismopower.app.container
 import com.bismopower.app.ui.common.BI
 import com.bismopower.app.ui.common.Thumb
+import com.bismopower.app.ui.player.LocalPlayerInk
 import com.bismopower.app.ui.theme.T
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -129,8 +130,11 @@ fun VisualizerView(
         contentAlignment = Alignment.Center,
     ) {
         val side = if (maxWidth < maxHeight) maxWidth else maxHeight
+        val ink = LocalPlayerInk.current
+        val light = !ink.dark
 
-        when (style.cover) {
+        // En el tema claro el Halo lleva una bola blanca en el centro en vez de la carátula.
+        when (if (light && style == VizStyle.HALO) CoverMode.NONE else style.cover) {
             CoverMode.CIRCLE ->
                 Thumb(
                     artwork,
@@ -157,7 +161,7 @@ fun VisualizerView(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = style.scrim)),
+                            .background((if (light) Color.White else Color.Black).copy(alpha = style.scrim)),
                     )
                 }
             CoverMode.NONE, CoverMode.BALL -> Unit
@@ -165,7 +169,7 @@ fun VisualizerView(
 
         Canvas(Modifier.fillMaxSize()) {
             frame.let { }
-            drawViz(style, spectrum, colors, seconds)
+            drawViz(style, spectrum, colors, seconds, light = light)
         }
 
         // Bola: la carátula va encima del dibujo y crece con el bajo, igual que la bola.
@@ -197,11 +201,11 @@ fun VisualizerView(
             Text(
                 style.label,
                 style = T.label,
-                color = Color.White,
+                color = if (light) ink.text else Color.White,
                 modifier =
                     Modifier
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(if (light) ink.chip else Color.Black.copy(alpha = 0.45f))
                         .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
@@ -211,11 +215,11 @@ fun VisualizerView(
                 .align(Alignment.BottomEnd)
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.35f))
+                .background(if (light) ink.chip else Color.Black.copy(alpha = 0.35f))
                 .pointerInput(Unit) { detectTapGestures(onTap = { onOpenSettings() }) },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(BI.Sliders, "Estilo y color del visualizador", tint = Color.White, modifier = Modifier.size(19.dp))
+            Icon(BI.Sliders, "Estilo y color del visualizador", tint = if (light) ink.text else Color.White, modifier = Modifier.size(19.dp))
         }
     }
 }

@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -115,12 +116,19 @@ private val Num = T.label.copy(fontFeatureSettings = "tnum")
 private val NumSmall = T.tiny.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontFeatureSettings = "tnum")
 private val NumBig = T.big.copy(fontFeatureSettings = "tnum")
 
-/** Fondo de la "pantalla" del ecualizador: azul casi negro, teñido apenas con el acento del tema. */
-private fun inkFor(c: BismoColors): Color = lerp(Color(0xFF0A0A0C), c.accent, 0.07f)
+/**
+ * Fondo de la "pantalla" del ecualizador: en oscuro casi negro y en claro casi blanco, teñido
+ * apenas con el acento del tema.
+ */
+private fun inkFor(c: BismoColors): Color = if (c.dark) lerp(Color(0xFF0A0A0C), c.accent, 0.07f) else lerp(Color.White, c.accent, 0.04f)
 
-/** El acento sobre la pantalla oscura: si es muy oscuro se aclara para que brille. */
+/** Texto y rejilla de la pantalla (blanco en oscuro, el texto del tema en claro). */
+private fun fgFor(c: BismoColors): Color = if (c.dark) Color.White else c.text
+
+/** El acento sobre la pantalla: en oscuro se aclara si es muy oscuro; en claro se oscurece si es muy claro. */
 private fun glowFor(c: BismoColors): Color {
-    var g = if (c.dark) c.accent else lerp(c.accent, Color.White, 0.25f)
+    if (!c.dark) return if (c.accent.luminance() > 0.45f) lerp(c.accent, Color.Black, 0.3f) else c.accent
+    var g = c.accent
     if (g.luminance() < 0.3f) g = lerp(g, Color.White, 0.45f)
     return g
 }
@@ -298,19 +306,21 @@ private fun Display(
     val c = LocalBismo.current
     val ink = inkFor(c)
     val glow = glowFor(c)
+    val fg = fgFor(c)
     val measurer = rememberTextMeasurer()
     val curve = remember(eq) { responseCurve(eq) }
     val bands by rememberUpdatedState(eq.bands)
     val sel by rememberUpdatedState(selected)
     val select by rememberUpdatedState(onSelect)
-    val labelStyle = NumSmall.copy(color = Color.White.copy(alpha = 0.45f), fontSize = 10.sp)
+    val labelStyle = NumSmall.copy(color = fg.copy(alpha = if (c.dark) 0.45f else 0.55f), fontSize = 10.sp)
     val band = eq.bands.getOrNull(selected)
 
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(ink),
+            .background(ink)
+            .then(if (c.dark) Modifier else Modifier.border(1.dp, c.text.copy(alpha = 0.08f), RoundedCornerShape(14.dp))),
     ) {
         // Lectura: como el visor de un equipo de sonido.
         Row(
@@ -321,13 +331,13 @@ private fun Display(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (band == null) {
-                Text("Toca un punto para elegir la banda", style = T.small, color = Color.White.copy(alpha = 0.55f))
+                Text("Toca un punto para elegir la banda", style = T.small, color = fg.copy(alpha = 0.55f))
             } else {
-                Text("${fmtFreq(band.freq)}Hz", style = NumBig, color = Color.White)
+                Text("${fmtFreq(band.freq)}Hz", style = NumBig, color = fg)
                 Spacer(Modifier.width(14.dp))
                 Text("${fmtDb(band.gainDb)} dB", style = NumBig, color = glow)
                 Spacer(Modifier.weight(1f))
-                Text("Q ${fmtQ(band.q)}", style = Num, color = Color.White.copy(alpha = 0.55f))
+                Text("Q ${fmtQ(band.q)}", style = Num, color = fg.copy(alpha = 0.55f))
             }
         }
 
@@ -345,13 +355,13 @@ private fun Display(
         ) {
             val w = size.width
             val h = plotHeight(size.height)
-            val grid = Color.White.copy(alpha = 0.07f)
+            val grid = fg.copy(alpha = if (c.dark) 0.07f else 0.08f)
             val hair = 1.dp.toPx()
 
             // Rejilla de dB con sus números a la izquierda.
             for (db in listOf(12f, 6f, 0f, -6f, -12f)) {
                 val y = dbToY(db, h)
-                drawLine(if (db == 0f) Color.White.copy(alpha = 0.2f) else grid, Offset(0f, y), Offset(w, y), strokeWidth = hair)
+                drawLine(if (db == 0f) fg.copy(alpha = 0.2f) else grid, Offset(0f, y), Offset(w, y), strokeWidth = hair)
                 val text = if (db > 0) "+${db.toInt()}" else if (db < 0) "−${(-db).toInt()}" else "0"
                 val layout = measurer.measure(text, labelStyle)
                 drawText(layout, topLeft = Offset(2.dp.toPx(), y - layout.size.height - 1f))
@@ -502,9 +512,9 @@ private fun Fader(
             drawLine(c.text.copy(alpha = 0.14f), Offset(cx, top), Offset(cx, bottom), strokeWidth = slot, cap = StrokeCap.Round)
             drawLine(c.accent, Offset(cx, zero), Offset(cx, y), strokeWidth = slot, cap = StrokeCap.Round)
 
-            // Tapa del fader.
-            val capColor = if (selected) c.accent else c.text
-            val lineColor = if (selected) c.onAccent else c.bg
+            // Tapa del fader: oscura en el tema oscuro; blanca con borde fino en el claro.
+            val capColor = if (selected) c.accent else if (c.dark) c.text else Color.White
+            val lineColor = if (selected) c.onAccent else if (c.dark) c.bg else c.accent
             if (selected) {
                 drawRoundRect(
                     c.accent.copy(alpha = 0.22f),
@@ -519,6 +529,15 @@ private fun Fader(
                 size = Size(capW, capH),
                 cornerRadius = CornerRadius(4.dp.toPx()),
             )
+            if (!c.dark && !selected) {
+                drawRoundRect(
+                    c.text.copy(alpha = 0.22f),
+                    topLeft = Offset(cx - capW / 2f, y - capH / 2f),
+                    size = Size(capW, capH),
+                    cornerRadius = CornerRadius(4.dp.toPx()),
+                    style = Stroke(1.dp.toPx()),
+                )
+            }
             drawLine(
                 lineColor,
                 Offset(cx - capW / 2f + 5.dp.toPx(), y),

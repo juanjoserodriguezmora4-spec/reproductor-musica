@@ -7,6 +7,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
@@ -162,9 +164,48 @@ fun DrawScope.drawViz(
     f: VizFrame,
     colors: List<Color>,
     time: Float,
+    light: Boolean = false,
+) {
+    if (light) {
+        // Tema claro: todo se dibuja igual que en oscuro dentro de una capa que lo invierte.
+        drawIntoCanvas { it.saveLayer(Rect(Offset.Zero, size), LightPaint) }
+        drawStyle(style, f, colors, time, light = true)
+        drawIntoCanvas { it.restore() }
+    } else {
+        drawStyle(style, f, colors, time, light = false)
+    }
+}
+
+/**
+ * Inversión "inteligente" para el tema claro: invierte el brillo y gira el tono 180°, así lo
+ * blanco queda negro, lo negro blanco y cada color conserva su tono (el morado sigue morado).
+ * Es la matriz de `invert(1) hue-rotate(180deg)` de CSS: salida = 1 − H·color, con H la matriz
+ * de giro de tono de 180°. El alfa no cambia (lo transparente sigue transparente).
+ */
+private val LightPaint =
+    Paint().apply {
+        colorFilter =
+            ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        0.574f, -1.43f, -0.144f, 0f, 255f,
+                        -0.426f, -0.43f, -0.144f, 0f, 255f,
+                        -0.426f, -1.43f, 0.856f, 0f, 255f,
+                        0f, 0f, 0f, 1f, 0f,
+                    ),
+                ),
+            )
+    }
+
+private fun DrawScope.drawStyle(
+    style: VizStyle,
+    f: VizFrame,
+    colors: List<Color>,
+    time: Float,
+    light: Boolean,
 ) {
     when (style) {
-        VizStyle.HALO -> halo(f, colors, time)
+        VizStyle.HALO -> halo(f, colors, time, ball = light)
         VizStyle.ECLIPSE -> eclipse(f, colors, time)
         VizStyle.PRISM -> prism(f, time)
         VizStyle.BALL -> ball(f)
@@ -183,15 +224,21 @@ private fun DrawScope.sweep(colors: List<Color>): Brush = Brush.sweepGradient(co
 
 // ---------------------------------------------------------------- Halo
 
-/** Aro de luz con anillos de puntos que la música empuja hacia afuera, como un eclipse. */
+/**
+ * Aro de luz con anillos de puntos que la música empuja hacia afuera, como un eclipse.
+ * Con [ball] (tema claro) en el centro va una bola en vez de la carátula: se dibuja negra y la
+ * capa invertida la vuelve blanca, como el Eclipse.
+ */
 private fun DrawScope.halo(
     f: VizFrame,
     colors: List<Color>,
     time: Float,
+    ball: Boolean = false,
 ) {
     val m = min(size.width, size.height)
     val r0 = m * VizStyle.HALO.coverSize / 2f + 4.dp.toPx()
     val room = m / 2f - r0
+    if (ball) drawCircle(Color(0xFF020306), radius = r0 * (1f + f.energy * 0.04f))
     // Luz blanca pegada al aro (como la del Eclipse) y partículas como en Aura.
     rimLight(r0, f.energy)
     particles(r0, f, time, alpha = 0.8f, dotSize = 1f)
