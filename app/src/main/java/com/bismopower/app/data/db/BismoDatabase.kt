@@ -1,6 +1,7 @@
 package com.bismopower.app.data.db
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -33,6 +34,20 @@ data class TrackEntity(
     val year: Int,
     val folder: String,
     val dateAdded: Long,
+    /** MP3, FLAC, WAV, M4A… ("" si no se sabe). Ver [com.bismopower.app.library.AudioFormat]. */
+    @ColumnInfo(defaultValue = "''") val format: String = "",
+    /** kbps (de MediaStore, Android 11+; antes se calcula con el tamaño y la duración). */
+    @ColumnInfo(defaultValue = "0") val bitrate: Int = 0,
+    /** Hz y bits por muestra: de MediaStore (Android 14+) o del encabezado del FLAC/WAV. 0 = no se sabe. */
+    @ColumnInfo(defaultValue = "0") val sampleRate: Int = 0,
+    @ColumnInfo(defaultValue = "0") val bits: Int = 0,
+)
+
+/** Lo ya leído del encabezado de un archivo, para no volver a abrirlo en cada escaneo. */
+data class AudioHeaderRow(
+    val id: Long,
+    val sampleRate: Int,
+    val bits: Int,
 )
 
 data class AlbumRow(
@@ -64,6 +79,9 @@ data class FolderRow(
 interface TrackDao {
     @Query("SELECT * FROM tracks ORDER BY title COLLATE NOCASE")
     fun all(): Flow<List<TrackEntity>>
+
+    @Query("SELECT id, sampleRate, bits FROM tracks WHERE bits > 0 OR sampleRate > 0")
+    suspend fun audioHeaders(): List<AudioHeaderRow>
 
     @Query(
         "SELECT albumId, MIN(id) AS firstTrackId, album, MAX(artist) AS artist, COUNT(*) AS count, MAX(year) AS year " +
@@ -140,7 +158,7 @@ interface TrackDao {
         PlayStatEntity::class,
         AlbumOverrideEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class BismoDatabase : RoomDatabase() {
@@ -160,13 +178,24 @@ abstract class BismoDatabase : RoomDatabase() {
                 }
             }
 
+        /** 3 → 4: formato y calidad de cada canción (columnas nuevas en la biblioteca escaneada). */
+        private val MIGRATION_3_4 =
+            object : Migration(3, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE `tracks` ADD COLUMN `format` TEXT NOT NULL DEFAULT ''")
+                    db.execSQL("ALTER TABLE `tracks` ADD COLUMN `bitrate` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `tracks` ADD COLUMN `sampleRate` INTEGER NOT NULL DEFAULT 0")
+                    db.execSQL("ALTER TABLE `tracks` ADD COLUMN `bits` INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+
         fun build(context: Context): BismoDatabase =
             Room
                 .databaseBuilder(context, BismoDatabase::class.java, "bismo.db")
                 // La versión 1 solo guardaba la biblioteca escaneada (se vuelve a armar sola).
                 // Desde la 2 hay listas y favoritas del usuario: cualquier cambio futuro en las
                 // tablas necesita una Migration de verdad para no borrarlas.
-                .addMigrations(MIGRATION_2_3)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                 .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1)
                 .build()
     }

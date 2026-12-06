@@ -84,7 +84,9 @@ class LibraryRepository(
             _scanning.value = true
             try {
                 val s = settings.current()
-                val (scanned, sizes) = withContext(Dispatchers.IO) { query() to lastSizes }
+                // Bits y frecuencia ya leídos de los FLAC/WAV: así solo se abren los archivos nuevos.
+                val known = dao.audioHeaders().associate { it.id to (it.bits to it.sampleRate) }
+                val (scanned, sizes) = withContext(Dispatchers.IO) { query(headers = known) to lastSizes }
                 // Los álbumes cambiados a mano mandan sobre lo que diga el archivo.
                 val all = withAlbumOverrides(scanned)
                 val inFolders =
@@ -175,7 +177,12 @@ class LibraryRepository(
     /** Tamaño en bytes de cada archivo del último escaneo (sirve para elegir la mejor copia). */
     @Volatile private var lastSizes: Map<Long, Long> = emptyMap()
 
-    private fun query(): List<TrackEntity> {
+    /**
+     * Lee MediaStore. Con [headers] (solo al escanear la biblioteca) además saca la calidad de cada
+     * canción; para los FLAC/WAV sin datos en MediaStore abre el archivo y lee su encabezado
+     * (unos pocos bytes), salvo los que ya están en [headers].
+     */
+    private fun query(headers: Map<Long, Pair<Int, Int>>? = null): List<TrackEntity> {
         val collection =
             if (Build.VERSION.SDK_INT >= 29) {
                 MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -195,7 +202,13 @@ class LibraryRepository(
                 add(MediaStore.Audio.Media.DATA)
                 add(MediaStore.Audio.Media.DATE_ADDED)
                 add(MediaStore.Audio.Media.SIZE)
+                add(MediaStore.Audio.Media.MIME_TYPE)
                 if (Build.VERSION.SDK_INT >= 29) add(MediaStore.Audio.Media.RELATIVE_PATH)
+                if (Build.VERSION.SDK_INT >= 30) add(MediaStore.Audio.Media.BITRATE)
+                if (Build.VERSION.SDK_INT >= 34) {
+                    add(MediaStore.Audio.Media.SAMPLERATE)
+                    add(MediaStore.Audio.Media.BITS_PER_SAMPLE)
+                }
             }.toTypedArray()
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
         val args = arrayOf("15000") // Ignora tonos y notas de voz muy cortas.
@@ -215,6 +228,10 @@ class LibraryRepository(
             val added = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
             val sizeCol = c.getColumnIndex(MediaStore.Audio.Media.SIZE)
             val relative = c.getColumnIndex("relative_path")
+            val mimeCol = c.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+            val bitrateCol = c.getColumnIndex("bitrate")
+            val rateCol = c.getColumnIndex("samplerate")
+            val bitsCol = c.getColumnIndex("bits_per_sample")
 
             while (c.moveToNext()) {
                 val trackId = c.getLong(id)
@@ -225,6 +242,33 @@ class LibraryRepository(
                         ?: (if (relative >= 0) c.getString(relative)?.trimEnd('/') else null)
                         ?: "Desconocida"
                 val rawArtist = c.getString(artist)
+                val durationMs = c.getLong(duration)
+                val size = if (sizeCol >= 0) c.getLong(sizeCol) else 0L
+                val format = AudioFormat.formatOf(path, if (mimeCol >= 0) c.getString(mimeCol) else null)
+                // kbps: MediaStore lo da en bits por segundo; si no, se calcula con el tamaño.
+                val kbps =
+                    (if (bitrateCol >= 0) (c.getLong(bitrateCol) / 1000).toInt() else 0)
+                        .takeIf { it > 0 }
+                        ?: if (durationMs > 0) (size * 8 / durationMs).toInt() else 0
+                var rate = if (rateCol >= 0) c.getInt(rateCol) else 0
+                var bits = if (bitsCol >= 0) c.getInt(bitsCol) else 0
+                if (headers != null && bits <= 0 && AudioFormat.needsHeader(format)) {
+                    val known = headers[trackId]
+                    if (known != null) {
+                        bits = known.first
+                        rate = known.second
+                    } else {
+                        val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, trackId)
+                        val read =
+                            runCatching {
+                                context.contentResolver.openInputStream(uri)?.buffered(8192)?.use { AudioFormat.readHeader(format, it) }
+                            }.getOrNull()
+                        if (read != null) {
+                            bits = read.first
+                            rate = read.second
+                        }
+                    }
+                }
                 out +=
                     TrackEntity(
                         id = trackId,
@@ -233,11 +277,15 @@ class LibraryRepository(
                         artist = rawArtist?.takeIf { it.isNotBlank() && it != MediaStore.UNKNOWN_STRING } ?: "Artista desconocido",
                         album = c.getString(album)?.takeIf { it.isNotBlank() } ?: UNKNOWN_ALBUM,
                         albumId = c.getLong(albumId),
-                        durationMs = c.getLong(duration),
+                        durationMs = durationMs,
                         trackNumber = c.getInt(track) % 1000, // Algunos formatos guardan disco × 1000 + pista.
                         year = c.getInt(year),
                         folder = folder,
                         dateAdded = c.getLong(added),
+                        format = format,
+                        bitrate = kbps,
+                        sampleRate = rate,
+                        bits = bits,
                     )
             }
         }

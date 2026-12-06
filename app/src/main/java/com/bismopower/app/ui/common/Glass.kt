@@ -16,9 +16,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
@@ -65,26 +69,95 @@ fun Modifier.glass(
             strong -> c.glassStrong
             else -> c.glass
         }
+    // Las barras flotantes (blur = true) van como "vidrio líquido": más transparentes, con un
+    // brillo que baja desde arriba, un filo de luz y un contorno fino por fuera.
+    if (blur) return floatingGlass(shape, shadow, solid, haze)
     val base =
         this
             .then(if (shadow) Modifier.shadow(if (c.dark) 0.dp else 6.dp, shape, ambientColor = SHADOW, spotColor = SHADOW) else Modifier)
             .clip(shape)
+    return base.background(tint, shape).border(1.dp, if (solid) c.track else c.border, shape)
+}
+
+/**
+ * Vidrio de las barras flotantes (barra inferior, mini reproductor, barra de selección):
+ * - Relleno más transparente que el de las tarjetas, sobre el desenfoque de Haze.
+ * - Brillo suave que baja desde arriba, como luz que entra por el borde del vidrio.
+ * - Filo de luz: el borde brilla arriba, se apaga a los lados y vuelve un poco abajo.
+ * - Contorno fino por fuera (negro en oscuro, gris en claro) que separa la barra de la lista.
+ * Sin desenfoque (Android 8 a 11 o "Reducir transparencia") el relleno es sólido, con el mismo borde.
+ */
+@Composable
+private fun Modifier.floatingGlass(
+    shape: Shape,
+    shadow: Boolean,
+    solid: Boolean,
+    haze: HazeState?,
+): Modifier {
+    val c = LocalBismo.current
+    val dark = c.dark
+    val fill = if (dark) Color(0x14FFFFFF) else Color(0x85FFFFFF)
+    val sheen =
+        if (dark) {
+            Brush.verticalGradient(0f to Color.White.copy(alpha = 0.10f), 0.55f to Color.Transparent)
+        } else {
+            Brush.verticalGradient(0f to Color.White.copy(alpha = 0.35f), 0.55f to Color.Transparent)
+        }
+    val rim =
+        if (dark) {
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = 0.42f),
+                0.35f to Color.White.copy(alpha = 0.12f),
+                0.65f to Color.White.copy(alpha = 0.05f),
+                1f to Color.White.copy(alpha = 0.16f),
+            )
+        } else {
+            Brush.verticalGradient(
+                0f to Color.White,
+                0.4f to Color.White.copy(alpha = 0.75f),
+                0.75f to Color.White.copy(alpha = 0.35f),
+                1f to Color.White.copy(alpha = 0.9f),
+            )
+        }
+    val contour = if (dark) Color.Black.copy(alpha = 0.55f) else Color(0xFF121826).copy(alpha = 0.10f)
+    val base =
+        this
+            .then(
+                if (shadow) {
+                    Modifier.shadow(if (dark) 6.dp else 8.dp, shape, ambientColor = if (dark) Color.Black else SHADOW, spotColor = if (dark) Color.Black else SHADOW)
+                } else {
+                    Modifier
+                },
+            ).outerLine(shape, contour, if (dark) 1.dp else 0.6.dp)
+            .clip(shape)
     val filled =
-        if (blur && !solid && haze != null) {
+        if (!solid && haze != null) {
             base.hazeEffect(
                 haze,
                 HazeStyle(
                     backgroundColor = c.bg,
-                    tints = listOf(HazeTint(tint)),
+                    tints = listOf(HazeTint(fill)),
                     blurRadius = 22.dp,
                     noiseFactor = 0f,
                 ),
             )
         } else {
-            base.background(tint, shape)
+            base.background(c.solid, shape)
         }
-    return filled.border(1.dp, if (solid) c.track else c.border, shape)
+    return filled.background(sheen, shape).border(1.dp, rim, shape)
 }
+
+/** Línea fina por FUERA de la forma (no tapa nada de lo de adentro). */
+private fun Modifier.outerLine(
+    shape: Shape,
+    color: Color,
+    width: Dp,
+): Modifier =
+    drawBehind {
+        val w = width.toPx()
+        val outline = shape.createOutline(Size(size.width + w, size.height + w), layoutDirection, this)
+        translate(-w / 2f, -w / 2f) { drawOutline(outline, color, style = Stroke(w)) }
+    }
 
 private val SHADOW = Color(0x2E1B2440)
 

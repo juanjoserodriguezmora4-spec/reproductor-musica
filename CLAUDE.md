@@ -40,6 +40,9 @@ app/src/main/java/com/bismopower/app/
                            y las dibuja SheetHost al final de BismoRoot, encima de todo
   ui/common/Reorder.kt     Reordenar arrastrando el asa ≡ (filas de alto fijo)
   ui/common/FastScroller   Barra rápida a la derecha de las listas (burbuja con letra + punto de la que suena)
+  ui/common/AlphabetIndex  Índice A–Z de Canciones (solo con orden por nombre)
+  ui/library/SongRow.kt    Fila de canción sin carátula + etiquetas de formato y calidad (QualityBadges)
+  library/AudioFormat.kt   Formato (MP3, FLAC…), calidad (HQ/SQ/HI-RES) y lectura del encabezado FLAC/WAV
   data/db/Playlists.kt     Tablas playlists, playlist_tracks, favorites, play_stats + PlaylistDao
   library/PlaylistRepository  Listas, favoritas, conteo de reproducciones
   player/PlayCounter       Cuenta una reproducción a los 30 s (o la mitad si es más corta)
@@ -129,6 +132,11 @@ hoja inferior #121214, fondo del reproductor #050507. Grafito oscuro usa manchas
 Reglas:
 - "Reducir transparencia": paneles 100 % opacos sin blur. Android 8 a 11 sin esa opción:
   paneles al 85 % sin blur (`LocalSolid`, colores `solid`).
+- Barras flotantes (`glass(blur = true)` → `floatingGlass`): "vidrio líquido". Relleno más
+  transparente (oscuro blanco 8 %, claro blanco 52 %) sobre el desenfoque, brillo que baja desde
+  arriba (`sheen`), borde de luz en degradado vertical (brilla arriba, se apaga a los lados,
+  vuelve un poco abajo) y un contorno fino por FUERA (`outerLine`: negro 55 % en oscuro, gris
+  10 % en claro). Sin desenfoque usa `c.solid` con el mismo borde
 - Solo las barras flotantes (barra inferior y mini reproductor) desenfocan de verdad;
   las tarjetas de las listas solo tienen detrás las manchas del fondo, que ya están
   difuminadas, así que usan el tinte translúcido y la app va fluida en celulares viejos.
@@ -361,6 +369,24 @@ Reglas:
   fuentes (`LyricsRepository.savePasted/removePasted/pasted`). Con tiempos `[mm:ss.xx]` queda
   sincronizada. `LyricsRepository.changes` avisa a `LyricsView` para recargar. Al editar una
   letra que vino de un .lrc o de la canción, se abre con ella (`Lyrics.toText()`)
+
+**Filas de canciones y calidad**
+- Biblioteca (Canciones, álbum/artista/carpeta y búsqueda): `SongRow` sin carátula, como
+  Poweramp (lo eligió el usuario: "opción B"). Título de 16,5 sp y debajo formato + calidad +
+  "artista - álbum"; línea fina entre filas (`SongDivider`, no junto a la que suena). En un
+  álbum va el número de pista a la izquierda. Artistas, carpetas y listas siguen con `ListRow`
+- Etiquetas (`AudioFormat.quality`): HI-RES = sin pérdida y >16 bits o >48 kHz (dorada),
+  SQ = sin pérdida de CD (acento lleno), HQ = con pérdida ≥256 kbps (contorno de acento), nada
+  por debajo. Un M4A de ≥500 kbps se toma como ALAC (sin pérdida)
+- Datos: base de datos versión 4 (`MIGRATION_3_4`: columnas `format`, `bitrate`, `sampleRate`,
+  `bits` en `tracks`, con `@ColumnInfo(defaultValue)` igual al DEFAULT del ALTER). El escaneo los
+  saca de MediaStore (MIME/extensión; BITRATE en Android 11+, si no tamaño·8/duración;
+  SAMPLERATE y BITS_PER_SAMPLE en 14+). Para FLAC/WAV sin esos datos lee el encabezado
+  (STREAMINFO / trozo "fmt ", pocos bytes) una sola vez: los ya leídos se reutilizan
+  (`TrackDao.audioHeaders`). Probado con kotlinc y archivos de ffmpeg (16/44,1, 24/96, 16/192)
+- Índice A–Z (`AlphabetIndex`) en vez de la barra rápida, solo con el orden "Nombre". Tocar o
+  arrastrar salta a la primera canción de la letra (o la siguiente letra que tenga); "#" =
+  números y símbolos (van arriba). La Ñ va con la N (`initial` quita las tildes)
 
 **Ideas para después**
 - Volumen parejo por álbum (que un álbum conserve sus diferencias) y elegir el nivel objetivo

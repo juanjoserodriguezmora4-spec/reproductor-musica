@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,18 +76,18 @@ import com.bismopower.app.data.db.AlbumRow
 import com.bismopower.app.data.db.ArtistRow
 import com.bismopower.app.data.db.FolderRow
 import com.bismopower.app.data.db.TrackEntity
-import com.bismopower.app.library.artKey
 import com.bismopower.app.library.artUri
 import com.bismopower.app.library.trackArtUri
 import com.bismopower.app.ui.common.BI
 import com.bismopower.app.ui.common.Corners
 import com.bismopower.app.ui.common.EmptyState
+import com.bismopower.app.ui.common.AlphabetIndex
 import com.bismopower.app.ui.common.FastScroller
+import com.bismopower.app.ui.common.INDEX_LETTERS
 import com.bismopower.app.ui.common.IconChip
 import com.bismopower.app.ui.common.ListRow
 import com.bismopower.app.ui.common.LocalSelection
 import com.bismopower.app.ui.common.PrimaryButton
-import com.bismopower.app.ui.common.RowArt
 import com.bismopower.app.ui.common.Segmented
 import com.bismopower.app.ui.common.SelectCircle
 import com.bismopower.app.ui.common.Thumb
@@ -377,6 +378,9 @@ private val listPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp,
 /** Las listas de las pestañas: el encabezado ya está arriba, fijo. */
 private val pagePadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = BOTTOM_SPACE)
 
+/** Igual, pero con lugar a la derecha para el índice A–Z. */
+private val pagePaddingWithIndex = PaddingValues(start = 16.dp, end = 26.dp, top = 4.dp, bottom = BOTTOM_SPACE)
+
 /** Dónde va la barra rápida: entre el encabezado y el mini reproductor. */
 private fun Modifier.scrollerPlace(top: androidx.compose.ui.unit.Dp = 8.dp): Modifier = this.padding(top = top, bottom = BOTTOM_SPACE - 22.dp, end = 2.dp)
 
@@ -404,11 +408,17 @@ private fun SongsSection(
     val selection = LocalSelection.current
     SideEffect { selection.visible = sorted }
     val playingAt = remember(sorted, current.currentId) { sorted.indexOfFirst { it.id == current.currentId } }
+    // Índice A–Z solo con el orden por nombre (en los demás órdenes las letras no sirven).
+    val alphabetic = sort == SongSort.TITLE
+    val firstByLetter = remember(sorted, alphabetic) { if (alphabetic) firstPositions(sorted) else emptyMap() }
+    val topLetter by remember(sorted, alphabetic) {
+        derivedStateOf { if (alphabetic) sorted.getOrNull((state.firstVisibleItemIndex - 1).coerceAtLeast(0))?.let { initial(it.title) } else null }
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(),
             state = state,
-            contentPadding = pagePadding,
+            contentPadding = if (alphabetic) pagePaddingWithIndex else pagePadding,
         ) {
             item(key = "actions") {
                 Row(
@@ -424,25 +434,56 @@ private fun SongsSection(
             }
             trackItems(sorted, current.currentId)
         }
-        // La fila 0 es la de "Reproducir"; las canciones empiezan en la 1.
-        FastScroller(
-            rememberScrollSource(state),
-            Modifier.align(Alignment.TopEnd).scrollerPlace(),
-            label = { i ->
-                val t = sorted.getOrNull(i - 1)
-                when {
-                    t == null -> null
-                    sort == SongSort.TITLE -> initial(t.title)
-                    sort == SongSort.ARTIST -> t.artist
-                    sort == SongSort.ALBUM -> t.album
-                    sort == SongSort.DATE -> monthYear.format(java.util.Date(t.dateAdded * 1000L))
-                    sort == SongSort.DURATION -> fmtDuration(t.durationMs)
-                    else -> "$i de ${sorted.size}"
-                }
-            },
-            marker = if (playingAt >= 0) playingAt + 1 else null,
-        )
+        if (alphabetic) {
+            AlphabetIndex(
+                current = topLetter,
+                onLetter = { l ->
+                    val target = letterTarget(l, firstByLetter)
+                    // La fila 0 es la de "Reproducir"; las canciones empiezan en la 1.
+                    if (target != null) scope.launch { state.scrollToItem(target + 1) }
+                },
+                modifier = Modifier.align(Alignment.TopEnd).scrollerPlace(),
+            )
+        } else {
+            // La fila 0 es la de "Reproducir"; las canciones empiezan en la 1.
+            FastScroller(
+                rememberScrollSource(state),
+                Modifier.align(Alignment.TopEnd).scrollerPlace(),
+                label = { i ->
+                    val t = sorted.getOrNull(i - 1)
+                    when {
+                        t == null -> null
+                        sort == SongSort.TITLE -> initial(t.title)
+                        sort == SongSort.ARTIST -> t.artist
+                        sort == SongSort.ALBUM -> t.album
+                        sort == SongSort.DATE -> monthYear.format(java.util.Date(t.dateAdded * 1000L))
+                        sort == SongSort.DURATION -> fmtDuration(t.durationMs)
+                        else -> "$i de ${sorted.size}"
+                    }
+                },
+                marker = if (playingAt >= 0) playingAt + 1 else null,
+            )
+        }
     }
+}
+
+/** Primera posición de cada letra en una lista ordenada por nombre ("#" = números y símbolos). */
+private fun firstPositions(sorted: List<TrackEntity>): Map<String, Int> {
+    val out = HashMap<String, Int>()
+    sorted.forEachIndexed { i, t -> out.getOrPut(initial(t.title)) { i } }
+    return out
+}
+
+/** A dónde saltar con una letra: su primera canción o, si no hay, la de la letra siguiente que sí tenga. */
+private fun letterTarget(
+    letter: String,
+    first: Map<String, Int>,
+): Int? {
+    first[letter]?.let { return it }
+    if (letter == "#") return null
+    val from = INDEX_LETTERS.indexOf(letter)
+    for (k in from + 1 until INDEX_LETTERS.size - 1) first[INDEX_LETTERS[k]]?.let { return it }
+    return first.values.maxOrNull()
 }
 
 @Composable
@@ -470,7 +511,7 @@ internal fun PlayButtons(
     }
 }
 
-/** Filas de canciones dentro de una tarjeta de vidrio continua. */
+/** Filas de canciones sin carátula, separadas por una línea fina (ver [SongRow]). */
 private fun LazyListScope.trackItems(
     tracks: List<TrackEntity>,
     currentId: Long?,
@@ -478,45 +519,33 @@ private fun LazyListScope.trackItems(
 ) {
     itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->
         val app = LocalContext.current.container
-        val c = LocalBismo.current
         val selection = LocalSelection.current
         val haptic = LocalHapticFeedback.current
         val picking = selection.active
         val chosen = selection.isSelected(t.id)
-        ListRow(
-            selected = chosen,
-            // Mantener presionada una canción empieza a seleccionar; luego cada toque marca o desmarca.
-            onLongClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                selection.toggle(t)
-            },
-            title = t.title,
-            subtitle = "${t.artist} · ${fmtDuration(t.durationMs)}",
-            highlight = currentId == t.id,
-            leading = {
-                if (numbered) {
-                    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                        Text(if (t.trackNumber > 0) "${t.trackNumber}" else "·", style = T.small, color = c.muted)
+        Column {
+            // Línea fina entre canciones (no junto a la que suena, que ya tiene su borde).
+            if (i > 0 && t.id != currentId && tracks[i - 1].id != currentId) SongDivider()
+            SongRow(
+                track = t,
+                selected = chosen,
+                highlight = currentId == t.id,
+                // Mantener presionada una canción empieza a seleccionar; luego cada toque marca o desmarca.
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    selection.toggle(t)
+                },
+                number = if (numbered) (if (t.trackNumber > 0) "${t.trackNumber}" else "·") else null,
+                trailing = {
+                    if (picking) {
+                        SelectCircle(chosen, Modifier.padding(horizontal = 8.dp))
+                    } else {
+                        TrackMoreButton(t)
                     }
-                } else {
-                    RowArt(currentId == t.id, 10.dp) {
-                        Thumb(t.artUri(), t.artKey(), Modifier.size(44.dp), corner = 10.dp, icon = BI.Music)
-                    }
-                }
-            },
-            trailing = {
-                if (picking) {
-                    SelectCircle(chosen, Modifier.padding(horizontal = 8.dp))
-                } else {
-                    TrackMoreButton(t)
-                }
-            },
-            onClick = { if (picking) selection.toggle(t) else app.player.play(tracks, i) },
-            modifier =
-                Modifier
-                    .glassSegment(i, tracks.size)
-                    .padding(horizontal = 6.dp, vertical = if (i == 0 || i == tracks.size - 1) 4.dp else 0.dp),
-        )
+                },
+                onClick = { if (picking) selection.toggle(t) else app.player.play(tracks, i) },
+            )
+        }
     }
 }
 
