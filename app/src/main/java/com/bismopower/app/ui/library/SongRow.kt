@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +41,9 @@ private val BadgeShape = RoundedCornerShape(4.dp)
 private val BadgeText = T.tiny.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp, lineHeight = 11.sp)
 private val SongTitle = T.title.copy(fontSize = 16.5.sp, fontWeight = FontWeight.Medium)
 private val SongInfo = T.small.copy(fontSize = 13.sp, fontWeight = FontWeight.Normal)
+
+/** Escala del nombre de las canciones (Ajustes → Biblioteca → Tamaño de los nombres). */
+val LocalSongTextScale = staticCompositionLocalOf { 1f }
 private val HiResGold = Brush.linearGradient(listOf(Color(0xFFF4D27A), Color(0xFFD9A441)))
 
 /**
@@ -59,6 +64,11 @@ fun SongRow(
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val c = LocalBismo.current
+    val scale = LocalSongTextScale.current
+    // El nombre crece con la escala; la línea de abajo crece menos para que no se amontone.
+    val titleStyle = remember(scale) { SongTitle.copy(fontSize = 16.5.sp * scale, lineHeight = 22.sp * scale) }
+    val infoStyle = remember(scale) { SongInfo.copy(fontSize = 13.sp * (1f + (scale - 1f) * 0.6f)) }
+    val padV = (11f * (0.85f + 0.15f * scale)).dp
     Row(
         modifier
             .fillMaxWidth()
@@ -71,7 +81,7 @@ fun SongRow(
                 } else {
                     Modifier.clickable(onClick = onClick)
                 },
-            ).padding(start = 10.dp, end = 2.dp, top = 11.dp, bottom = 11.dp),
+            ).padding(start = 10.dp, end = 2.dp, top = padV, bottom = padV),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (number != null) {
@@ -83,7 +93,7 @@ fun SongRow(
         Column(Modifier.weight(1f)) {
             Text(
                 track.title,
-                style = SongTitle,
+                style = titleStyle,
                 color = if (highlight) c.accent else c.text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -93,7 +103,7 @@ fun SongRow(
                 QualityBadges(track)
                 Text(
                     songInfo(track),
-                    style = SongInfo,
+                    style = infoStyle,
                     color = c.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -47,8 +47,14 @@ interface VizFrame {
      */
     fun bassAt(age: Int): FloatArray
 
-    /** Qué tan fuerte pega el bajo en este momento (0 a ~1): hace crecer la bola y el disco. */
+    /** Qué tan fuerte pega el bajo en este momento (0 a ~1): acelera las partículas y hace latir el disco del Eclipse/Prisma. */
     val beat: Float
+
+    /**
+     * Cuánto crece la bola (0 a 1). Como en los videos de Trap Nation: casi quieta en las partes
+     * suaves y salta solo con los golpes fuertes del bajo (medido contra el más fuerte de la canción).
+     */
+    val pulse: Float
 
     /** Avance de las partículas 3D: crece más rápido cuanto más fuerte es el bajo. */
     val rush: Float
@@ -95,6 +101,15 @@ class Spectrum(
     private var sinceBass = 0.0
     override var beat = 0f
         private set
+    override var pulse = 0f
+        private set
+
+    /**
+     * Nivel de referencia del bajo (dB): el golpe más fuerte reciente. Sube al instante y baja
+     * despacio (0,25 dB por segundo). Así la bola se ve igual aunque la canción suene más fuerte o
+     * más bajo (volumen parejo, ecualizador, canciones viejas grabadas bajito).
+     */
+    private var bassRef = -4f
     override var rush = 0f
         private set
     override var wobble = 0f
@@ -248,9 +263,15 @@ class Spectrum(
             bassDb[j] = 20f * log10(bassAmp[j] + 1e-9f)
             top = max(top, bassDb[j])
         }
-        val loud = ((top - BASS_LO_DB) / (BASS_HI_DB - BASS_LO_DB)).coerceIn(0f, 1f)
+        bassRef = if (top > bassRef) top else max(-16f, bassRef - 0.25f / 60f)
+        val loud = ((top - (bassRef - BASS_LO_DB)) / (BASS_LO_DB - BASS_HI_DB)).coerceIn(0f, 1f)
+        // Crecimiento de la bola: solo los golpes que llegan cerca del más fuerte (12 dB abajo),
+        // al cuadrado para que las partes suaves casi no la muevan. Sube rápido y baja un poco
+        // más despacio, así la carátula no tiembla.
+        val hit = ((top - (bassRef - 12f)) / 12f).coerceIn(0f, 1f).let { it * it }
+        pulse += (hit - pulse) * (if (hit > pulse) 0.6f else 0.25f)
         for (j in 0 until BASS_POINTS) {
-            bassTmp[j] = ((bassDb[j] - (top - BASS_RANGE_DB)) / BASS_RANGE_DB).coerceIn(0f, 1f).pow(1.4f)
+            bassTmp[j] = ((bassDb[j] - (top - BASS_RANGE_DB)) / BASS_RANGE_DB).coerceIn(0f, 1f).pow(BASS_SHAPE)
         }
         bassHead = (bassHead + 1) % BASS_HISTORY
         val out = bassHistory[bassHead]
@@ -258,7 +279,7 @@ class Spectrum(
         for (j in 0 until BASS_POINTS) {
             var wide = 0f
             for (k in -9..9) wide += bassTmp[(j + k).coerceIn(0, BASS_POINTS - 1)] * GAUSS[k + 9]
-            bassDb[j] = max(bassTmp[j], min(1f, wide * 0.9f)) * loud
+            bassDb[j] = max(bassTmp[j], min(1f, wide * BASS_FILL)) * loud
         }
         var sum = 0f
         for (j in 0 until BASS_POINTS) {
@@ -310,9 +331,15 @@ class Spectrum(
         const val BASS_POINTS = 48
         const val BASS_HISTORY = 8
         private const val BASS_STEP = 1.0 / 60.0
-        private const val BASS_LO_DB = -34f
-        private const val BASS_HI_DB = -20f
-        private const val BASS_RANGE_DB = 18f
+        // Afinado comparando cuadro por cuadro con el video de referencia (segunda ronda): en las
+        // partes suaves la forma casi no sale del círculo y en los golpes salen las orejas y las
+        // alas. Tamaño: de 18 dB a 4 dB por debajo de [bassRef]. Forma: rango de 12 dB al
+        // cuadrado, con poco relleno entre las puntas (así abajo, a 130 Hz, queda delgada).
+        private const val BASS_LO_DB = 18f
+        private const val BASS_HI_DB = 4f
+        private const val BASS_RANGE_DB = 12f
+        private const val BASS_SHAPE = 2f
+        private const val BASS_FILL = 0.5f
 
         private val BLACKMAN by lazy {
             FloatArray(BASS_N) {
@@ -409,6 +436,7 @@ object PreviewFrame : VizFrame {
     override fun bassAt(age: Int): FloatArray = bass[age.coerceIn(0, bass.lastIndex)]
 
     override val beat = 0.7f
+    override val pulse = 0.4f
     override val rush = 60f
     override val wobble = 4f
 }

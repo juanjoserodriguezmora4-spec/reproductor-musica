@@ -260,15 +260,27 @@ Reglas:
   no se copió nada). `Spectrum` mide el bajo aparte solo si el estilo lo pide
   (`VizStyle.bass` → `spectrum.wantBass`), a ritmo fijo de 60 por segundo: FFT de 16384
   muestras con ventana Blackman, 48 puntos de 20 a 130 Hz, suavizado 0,1/0,9. La FORMA se mide
-  contra el bajo más fuerte del momento (rango 18 dB, ^1,4, relleno con una campana ±9 ×0,9) y
-  el TAMAÑO con qué tan fuerte es (−34 a −20 dB); así en el drop no se vuelve un círculo. Da
+  contra el bajo más fuerte del momento (rango 12 dB, ^2, relleno con una campana ±9 ×0,5) y
+  el TAMAÑO con qué tan fuerte es (ref−18 a ref−4 dB); así en el drop no se vuelve un círculo,
+  en lo suave casi no sale del círculo y abajo (130 Hz) queda delgada. Segunda ronda afinada
+  cuadro por cuadro con el video del usuario (antes: rango 18, ^1,4, ×0,9, ref−32 a ref−18). Da
   `bassAt(edad)` (historial de 8), `beat` (multiplicador de js: ((−avg^1,2 + 1,2·avg)/0,2)^0,8),
   `rush` (+max(beat, 0,12) por paso: velocidad de las partículas) y `wobble`. Probado: el
   Kotlin da lo mismo que la vista previa que aprobó el usuario (diferencia ≤ 0,001).
   Dibujo: 8 capas de atrás (verde) hacia adelante (blanca), cada una un cuadro más atrasada,
-  más suavizada (`BALL_SMOOTH`) y más estirada (`BALL_GROW`); grave arriba y espejo izq/der,
-  unidas con curvas cuadráticas. Radio de la bola `ballRadius` = lado·(240 + 60·beat)/1080.
-  La carátula (`CoverMode.BALL`) la pone `VisualizerView` ENCIMA del dibujo y crece igual.
+  más suavizada (`BALL_SMOOTH`) y más estirada (`BALL_GROW` 0 a 1,12); radio de cada capa =
+  R + 4 + x·(1+grow)·140 + grow·80·x² (en unidades de 1080), con x ×(1 + 1,2·(1−t))/1,6 (las
+  ondas tiran hacia arriba como en el video: ×1,375 arriba, ×0,625 abajo), ángulo = π·t^1,1 y
+  freno suave pasado el 80 % del radio del área para no salirse; grave arriba y espejo izq/der,
+  unidas con curvas cuadráticas. Radio de la bola `ballRadius` = lado·(258 + 55·pulse)/1080,
+  medido en el video de referencia (radio del emblema ~262 px en reposo, 310–330 en los golpes).
+  `pulse` (no `beat`): golpe cerca del más fuerte = ((top − (ref − 12)) / 12)², sube 0,6 y baja
+  0,25 por paso (la bola casi quieta en lo suave; antes latía todo el tiempo con `beat` y no
+  coincidía con el video: correlación 0,10 → 0,71). Niveles relativos a `bassRef` (el golpe más
+  fuerte reciente: sube al instante, baja 0,25 dB/s, empieza en −4, mínimo −16): la forma usa
+  ref−32 a ref−18 dB, así se ve igual con volumen parejo, ecualizador o canciones bajitas
+  (probado con ±4 dB). La carátula (`CoverMode.BALL`) la pone `VisualizerView` ENCIMA del dibujo,
+  al 93 % de la bola (`BALL_COVER`): queda un aro blanco como el del emblema. 420 partículas.
   Paletas: Carátula, Neón, Lavanda, Fuego, Aurora, Hielo, Atardecer, Blanco y "Mi color"
   (CUSTOM: tono `vizCustomHue` 0–360 e intensidad `vizCustomSat` 0–1, elegidos con dos barras
   en `Sheet.Visualizer`; se guardan al soltar con `setVizCustom`). Se guardan en Ajustes
@@ -379,6 +391,9 @@ Reglas:
   letra que vino de un .lrc o de la canción, se abre con ella (`Lyrics.toText()`)
 
 **Filas de canciones y calidad**
+- Tamaño de los nombres (Ajustes → Biblioteca): `songTextSize` 0–3 → `SONG_TEXT_SCALES`
+  (0,88 / 1 / 1,14 / 1,3), que `MainActivity` pone en `LocalSongTextScale`. `SongRow` escala el
+  título; la línea de abajo crece al 60 % y el alto de la fila un poco
 - Biblioteca (Canciones, álbum/artista/carpeta y búsqueda): `SongRow` sin carátula, como
   Poweramp (lo eligió el usuario: "opción B"). Título de 16,5 sp y debajo formato + calidad +
   "artista - álbum"; línea fina entre filas (`SongDivider`, no junto a la que suena). En un

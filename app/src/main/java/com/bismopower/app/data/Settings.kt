@@ -42,7 +42,12 @@ data class AppSettings(
     val vizCustomSat: Float = 0.75f,
     /** Si hay varias copias de la misma canción, la biblioteca muestra solo una. */
     val hideDuplicates: Boolean = true,
+    /** Tamaño del nombre de las canciones en las listas: 0 pequeña, 1 normal, 2 grande, 3 muy grande. */
+    val songTextSize: Int = 1,
 )
+
+/** Escala del nombre de las canciones para cada opción de [AppSettings.songTextSize]. */
+val SONG_TEXT_SCALES = listOf(0.88f, 1f, 1.14f, 1.3f)
 
 class SettingsRepository(
     private val context: Context,
@@ -64,6 +69,7 @@ class SettingsRepository(
         val VIZ_CUSTOM_HUE = floatPreferencesKey("viz_custom_hue")
         val VIZ_CUSTOM_SAT = floatPreferencesKey("viz_custom_sat")
         val HIDE_DUPLICATES = booleanPreferencesKey("hide_duplicates")
+        val SONG_TEXT_SIZE = intPreferencesKey("song_text_size")
     }
 
     val flow: Flow<AppSettings> =
@@ -86,6 +92,7 @@ class SettingsRepository(
                 vizCustomHue = p[VIZ_CUSTOM_HUE] ?: d.vizCustomHue,
                 vizCustomSat = p[VIZ_CUSTOM_SAT] ?: d.vizCustomSat,
                 hideDuplicates = p[HIDE_DUPLICATES] ?: d.hideDuplicates,
+                songTextSize = (p[SONG_TEXT_SIZE] ?: d.songTextSize).coerceIn(0, SONG_TEXT_SCALES.lastIndex),
             )
         }
 

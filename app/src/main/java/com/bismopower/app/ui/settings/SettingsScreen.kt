@@ -51,10 +51,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bismopower.app.BuildConfig
 import com.bismopower.app.container
 import com.bismopower.app.data.AppSettings
+import com.bismopower.app.data.SONG_TEXT_SCALES
 import com.bismopower.app.data.SettingsRepository
 import com.bismopower.app.ui.common.BI
 import com.bismopower.app.ui.common.Segmented
@@ -69,6 +71,7 @@ import kotlinx.coroutines.launch
 
 private val THEMES = listOf("SYSTEM", "LIGHT", "DARK")
 private val CROSSFADE_SECONDS = listOf(0, 3, 6, 10)
+private val SONG_TEXT_LABELS = listOf("Pequeña", "Normal", "Grande", "Muy grande")
 private val CROSSFADE_LABELS = listOf("Apagado", "3 s", "6 s", "10 s")
 
 /** Nombre legible de la carpeta elegida ("primary:Music/Letras" → "Music/Letras"). */
@@ -242,6 +245,28 @@ fun SettingsScreen(
                         )
                     }
                     Icon(BI.Chevron, null, tint = c.muted, modifier = Modifier.size(18.dp))
+                }
+                Divider()
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(BI.Music, null, tint = c.muted, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text("Tamaño de los nombres", style = T.body, color = c.text)
+                    }
+                    Spacer(Modifier.size(10.dp))
+                    Segmented(
+                        SONG_TEXT_LABELS,
+                        s.songTextSize,
+                        { scope.launch { app.settings.set(SettingsRepository.SONG_TEXT_SIZE, it) } },
+                    )
+                    Spacer(Modifier.size(10.dp))
+                    // Muestra cómo queda el nombre de una canción con el tamaño elegido.
+                    Text(
+                        "Así se ve el nombre de una canción",
+                        style = T.title.copy(fontSize = 16.5.sp * SONG_TEXT_SCALES[s.songTextSize]),
+                        color = c.text,
+                        maxLines = 1,
+                    )
                 }
                 Divider()
                 ToggleRow(

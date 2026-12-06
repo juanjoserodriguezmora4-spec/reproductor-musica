@@ -180,10 +180,10 @@ fun VisualizerView(
                 artwork,
                 artKey,
                 Modifier
-                    .size(side * (2f * maxR / sidePx))
+                    .size(side * (2f * maxR * BALL_COVER / sidePx))
                     .graphicsLayer {
                         frame.let { }
-                        val k = ballRadius(sidePx, spectrum.beat) / maxR
+                        val k = ballRadius(sidePx, spectrum.pulse) / maxR
                         scaleX = k
                         scaleY = k
                     }.clip(CircleShape),

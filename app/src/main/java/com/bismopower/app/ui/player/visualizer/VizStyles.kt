@@ -660,7 +660,7 @@ private fun DrawScope.prism(
 // ---------------------------------------------------------------- Partículas 3D y Bola
 
 /** Números al azar fijos por partícula (11 por cada una), calculados una sola vez. */
-private const val P3D = 260
+private const val P3D = 420
 private val P3D_HASH by lazy { FloatArray(P3D * 11) { fract(sin((it / 11) * 12.9898f + (it % 11) * 78.233f) * 43758.547f) } }
 
 /**
@@ -672,13 +672,14 @@ private val P3D_HASH by lazy { FloatArray(P3D * 11) { fract(sin((it / 11) * 12.9
 private inline fun DrawScope.particles3d(
     r: Float,
     f: VizFrame,
+    count: Int = 260,
     colorAt: (Float) -> Color,
 ) {
     val m = min(size.width, size.height)
     val u = m / 1080f
     val screen = (m / 2f) / 0.41421357f // tan(22,5°): cámara de 45° de ángulo
     val h = P3D_HASH
-    for (i in 0 until P3D) {
+    for (i in 0 until min(count, P3D)) {
         val o = i * 11
         val th = h[o + 1] * TWO_PI
         val rr = 10f + 110f * h[o + 2]
@@ -707,11 +708,18 @@ private inline fun DrawScope.particles3d(
     }
 }
 
-/** Radio de la bola (donde va la carátula) en un área de lado [side]: crece hasta un 25 % con el bajo. */
+/**
+ * Radio de la bola en un área de lado [side]. Medido en el video de referencia (1080p): el
+ * emblema mide unos 262 px de radio en reposo y llega a ~310–330 en los golpes. Crece con
+ * [VizFrame.pulse], que casi no se mueve en las partes suaves.
+ */
 fun ballRadius(
     side: Float,
-    beat: Float,
-): Float = side * (240f + beat * 60f) / 1080f
+    pulse: Float,
+): Float = side * (258f + pulse * 55f) / 1080f
+
+/** La carátula ocupa el 93 % de la bola: queda un aro blanco alrededor, como el emblema del video. */
+const val BALL_COVER = 0.93f
 
 /** Radio de la bola con el bajo al máximo (para el tamaño de la carátula). */
 fun ballMaxRadius(side: Float): Float = ballRadius(side, 1f)
@@ -728,7 +736,8 @@ private val BALL_COLORS =
         Color(0xFF2AD4FF),
         Color(0xFF2BFF6E),
     )
-private val BALL_GROW = floatArrayOf(0f, 0.08f, 0.16f, 0.24f, 0.32f, 0.4f, 0.48f, 0.56f)
+/** Cuánto más se estira cada capa de color en los picos (la verde, la de atrás, el doble). */
+private val BALL_GROW = floatArrayOf(0f, 0.16f, 0.32f, 0.48f, 0.64f, 0.8f, 0.96f, 1.12f)
 private val BALL_SMOOTH = intArrayOf(0, 1, 2, 2, 3, 3, 4, 5)
 private val ballPath = Path()
 private val ballValues = FloatArray(Spectrum.BASS_POINTS)
@@ -745,8 +754,8 @@ private val ballY = FloatArray(Spectrum.BASS_POINTS * 2)
 private fun DrawScope.ball(f: VizFrame) {
     val m = min(size.width, size.height)
     val u = m / 1080f
-    val r = ballRadius(m, f.beat)
-    particles3d(r, f) { Color.White }
+    val r = ballRadius(m, f.pulse)
+    particles3d(r, f, count = 420) { Color.White }
     for (s in BALL_COLORS.indices.reversed()) {
         smoothInto(f.bassAt(s), BALL_SMOOTH[s], ballValues)
         ballOutline(r, BALL_GROW[s], u)
@@ -755,8 +764,9 @@ private fun DrawScope.ball(f: VizFrame) {
         drawPath(ballPath, c, alpha = 0.22f, style = Stroke(12f * u, join = StrokeJoin.Round))
         drawPath(ballPath, c)
     }
-    // La carátula va encima (la pone el visualizador); esto se ve en las miniaturas.
-    drawCircle(Color(0xFF2A2A30), radius = r)
+    // La carátula va encima (la pone el visualizador); esto se ve en las miniaturas. Entre la
+    // carátula y el borde de la bola queda la capa blanca: el aro del emblema.
+    drawCircle(Color(0xFF2A2A30), radius = r * BALL_COVER)
 }
 
 /** Promedio con pesos en triángulo de ±[width] puntos (0 = copia tal cual). */
@@ -793,10 +803,20 @@ private fun DrawScope.ballOutline(
 ) {
     val v = ballValues
     val n = v.size
+    // Hasta dónde puede llegar sin salirse del área: pasado el 80 % se frena suave.
+    val limit = min(size.width, size.height) / 2f
+    val knee = limit * 0.8f
     for (i in 0 until n) {
-        val a = PI.toFloat() * i / (n - 1) - PI.toFloat() / 2f
-        val x = v[i]
-        val rr = r + 4f * u + x * (1f + grow) * 125f * u + grow * 30f * u * x * x
+        val t = i / (n - 1f)
+        // Como en el video, las ondas tiran hacia arriba: los graves (arriba) se estiran más que
+        // los de abajo (×1,375 arriba, ×0,625 abajo) y los puntos se corren un poco hacia arriba.
+        val a = PI.toFloat() * t.pow(1.1f) - PI.toFloat() / 2f
+        val x = v[i] * (1f + 1.2f * (1f - t)) / 1.6f
+        var rr = r + 4f * u + x * (1f + grow) * 140f * u + grow * 80f * u * x * x
+        if (rr > knee) {
+            val d = rr - knee
+            rr = knee + d / (1f + d / (limit - knee))
+        }
         ballX[i] = cos(a) * rr
         ballY[i] = sin(a) * rr
     }

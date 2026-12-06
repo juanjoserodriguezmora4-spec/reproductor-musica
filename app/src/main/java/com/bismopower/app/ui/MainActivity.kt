@@ -8,13 +8,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bismopower.app.container
 import com.bismopower.app.data.AppSettings
+import com.bismopower.app.data.SONG_TEXT_SCALES
 import com.bismopower.app.player.EXTRA_ROUTE
+import com.bismopower.app.ui.library.LocalSongTextScale
 import com.bismopower.app.ui.theme.BismoTheme
 import com.bismopower.app.ui.theme.LocalBismo
 
@@ -34,7 +37,9 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().background(LocalBismo.current.bg))
                 } else {
                     val startRoute by route
-                    BismoRoot(startRoute = startRoute, onRouteConsumed = { route.value = null })
+                    CompositionLocalProvider(LocalSongTextScale provides SONG_TEXT_SCALES[s.songTextSize]) {
+                        BismoRoot(startRoute = startRoute, onRouteConsumed = { route.value = null })
+                    }
                 }
             }
         }
