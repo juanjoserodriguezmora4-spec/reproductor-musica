@@ -18,6 +18,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -47,11 +53,16 @@ enum class VizStyle(
     val scrim: Float = 0f,
     /** true = usa el bajo medido con la FFT grande ([VizFrame.bassAt], [VizFrame.beat], [VizFrame.rush]). */
     val bass: Boolean = false,
+    /** true = usa las notas ([VizFrame.notes]): estilos de cromestesia, con los ajustes de [NoteLook]. */
+    val notes: Boolean = false,
 ) {
     HALO("HALO", "Halo", CoverMode.CIRCLE, coverSize = 0.52f),
     ECLIPSE("ECLIPSE", "Eclipse", CoverMode.NONE, bass = true),
     PRISM("PRISM", "Prisma", CoverMode.NONE, bass = true),
     BALL("BALL", "Bola", CoverMode.BALL, bass = true),
+    NOTE_PRISM("NOTE_PRISM", "Prisma de notas", CoverMode.NONE, bass = true, notes = true),
+    RIVER("RIVER", "Río de notas", CoverMode.NONE, notes = true),
+    WHEEL("WHEEL", "Rueda de notas", CoverMode.NONE, notes = true),
     AURA("AURA", "Aura", CoverMode.CIRCLE, coverSize = 0.44f),
     LINE("LINE", "Línea", CoverMode.SQUARE, coverSize = 1f, scrim = 0.35f),
     BARS("BARS", "Barras", CoverMode.SQUARE, coverSize = 1f, scrim = 0.45f),
@@ -165,14 +176,15 @@ fun DrawScope.drawViz(
     colors: List<Color>,
     time: Float,
     light: Boolean = false,
+    notes: NoteLook = NoteLook.DEFAULT,
 ) {
     if (light) {
         // Tema claro: todo se dibuja igual que en oscuro dentro de una capa que lo invierte.
         drawIntoCanvas { it.saveLayer(Rect(Offset.Zero, size), LightPaint) }
-        drawStyle(style, f, colors, time, light = true)
+        drawStyle(style, f, colors, time, light = true, notes)
         drawIntoCanvas { it.restore() }
     } else {
-        drawStyle(style, f, colors, time, light = false)
+        drawStyle(style, f, colors, time, light = false, notes)
     }
 }
 
@@ -203,8 +215,12 @@ private fun DrawScope.drawStyle(
     colors: List<Color>,
     time: Float,
     light: Boolean,
+    notes: NoteLook,
 ) {
     when (style) {
+        VizStyle.NOTE_PRISM -> notePrism(f, time, notes)
+        VizStyle.RIVER -> river(f, notes)
+        VizStyle.WHEEL -> wheel(f, notes)
         VizStyle.HALO -> halo(f, colors, time, ball = light)
         VizStyle.ECLIPSE -> eclipse(f, colors, time)
         VizStyle.PRISM -> prism(f, time)
@@ -1025,4 +1041,441 @@ private fun DrawScope.mirror(
             cap = StrokeCap.Round,
         )
     }
+}
+
+
+// ---------------------------------------------------------------- Notas (cromestesia)
+// Río, Rueda y Prisma de notas: el color sale de las notas que suenan ([VizFrame.notes]) con los
+// colores de [NoteLook]. Las vistas previas las aprobó el usuario con "arcoíris" de Ed Maverick.
+
+private val noteTmp = FloatArray(12)
+private val noteVals = FloatArray(12)
+
+/** Texto de los nombres de las notas (DrawScope no dibuja texto sin un TextMeasurer). */
+private val notePaint =
+    android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
+
+private fun DrawScope.noteLabel(
+    text: String,
+    x: Float,
+    y: Float,
+    sizePx: Float,
+    color: Color,
+    align: android.graphics.Paint.Align = android.graphics.Paint.Align.CENTER,
+) {
+    drawIntoCanvas {
+        notePaint.textSize = sizePx
+        notePaint.textAlign = align
+        notePaint.color = color.toArgb()
+        it.nativeCanvas.drawText(text, x, y + sizePx * 0.36f, notePaint)
+    }
+}
+
+/** Mezcla los colores de lo que suena: promedio de colores y "qué tan juntas" están en la rueda (0–1). */
+private fun mixNotes(
+    v: FloatArray,
+    look: NoteLook,
+): Pair<Color, Float> {
+    var r = 0f
+    var g = 0f
+    var b = 0f
+    var tot = 0f
+    var sx = 0f
+    var sy = 0f
+    val order = look.order
+    for (i in order.indices) {
+        val pc = order[i]
+        val w = v[pc]
+        if (w <= 0f) continue
+        val c = look.colors[pc]
+        r += c.red * w
+        g += c.green * w
+        b += c.blue * w
+        tot += w
+        val a = TWO_PI * i / order.size
+        sx += cos(a) * w
+        sy += sin(a) * w
+    }
+    if (tot < 1e-4f) return Color(0.6f, 0.6f, 0.65f) to 0f
+    val together = kotlin.math.sqrt(sx * sx + sy * sy) / tot
+    // Notas vecinas en la rueda (un acorde consonante) dan un color vivo; muy separadas, grisáceo.
+    val avg = Color((r / tot).coerceIn(0f, 1f), (g / tot).coerceIn(0f, 1f), (b / tot).coerceIn(0f, 1f))
+    return lerp(Color(0.62f, 0.62f, 0.66f), avg, min(1f, together * 1.6f)) to tot
+}
+
+// ---- Río de notas
+
+/** Imagen del río (una columna por paso del historial). Una por fuente de datos: el visualizador y las miniaturas. */
+private class RiverBuffer {
+    var bitmap: android.graphics.Bitmap? = null
+    var image: androidx.compose.ui.graphics.ImageBitmap? = null
+    var rows = 0
+    var look: NoteLook? = null
+    var steps = -1L
+    val column = IntArray(NOTE_FINE)
+    val fine = FloatArray(NOTE_FINE)
+}
+
+private val riverBuffers = java.util.WeakHashMap<VizFrame, RiverBuffer>()
+
+/** Color de una celda: la nota con más opacidad cuanto más fuerte suena; muy fuerte, hacia el blanco. */
+private fun riverColor(
+    c: Color,
+    v: Float,
+): Int {
+    val x = v.coerceIn(0f, 1f)
+    if (x < 0.01f) return 0
+    val wh = ((x - 0.75f) * 2.2f).coerceIn(0f, 1f)
+    val a = x.pow(0.85f)
+    val r = c.red + (1f - c.red) * wh
+    val g = c.green + (1f - c.green) * wh
+    val b = c.blue + (1f - c.blue) * wh
+    return ((a * 255f).toInt() shl 24) or ((r * 255f).toInt() shl 16) or ((g * 255f).toInt() shl 8) or (b * 255f).toInt()
+}
+
+/** Escribe en la imagen la columna [col] del historial. */
+private fun RiverBuffer.writeColumn(
+    f: VizFrame,
+    col: Int,
+    look: NoteLook,
+) {
+    val bmp = bitmap ?: return
+    f.noteHistory.copyInto(fine, 0, col * NOTE_FINE, col * NOTE_FINE + NOTE_FINE)
+    if (look.sharps) {
+        for (r in 0 until NOTE_FINE) {
+            val pc = ((r + 1) / 3) % 12
+            column[rows - 1 - r] = riverColor(look.colors[pc], min(1f, fine[r] * 1.15f))
+        }
+    } else {
+        notes12(fine, noteTmp)
+        look.fold(noteTmp, noteVals)
+        NATURALS.forEachIndexed { r, pc -> column[rows - 1 - r] = riverColor(look.colors[pc], noteVals[pc]) }
+    }
+    bmp.setPixels(column, 0, 1, col, 0, 1, rows)
+}
+
+private val NATURALS = intArrayOf(0, 2, 4, 5, 7, 9, 11)
+
+/**
+ * Río de notas: cada fila es una nota (Do abajo, Si arriba) y la música entra por la derecha.
+ * Con sostenidos son 36 filas (3 por semitono, se ve también lo que queda entre notas); sin
+ * sostenidos, 7. La imagen es pequeña (256 columnas) y se estira con suavizado: por eso las
+ * franjas se ven difuminadas. Solo se escriben las columnas nuevas de cada cuadro.
+ */
+private fun DrawScope.river(
+    f: VizFrame,
+    look: NoteLook,
+) {
+    val m = min(size.width, size.height)
+    val rows = if (look.sharps) NOTE_FINE else 7
+    val buf = riverBuffers.getOrPut(f) { RiverBuffer() }
+    if (buf.bitmap == null || buf.rows != rows) {
+        val bmp = android.graphics.Bitmap.createBitmap(NOTE_HISTORY, rows, android.graphics.Bitmap.Config.ARGB_8888)
+        buf.bitmap = bmp
+        buf.image = bmp.asImageBitmap()
+        buf.rows = rows
+        buf.steps = -1
+    }
+    val pending = f.noteSteps - buf.steps
+    if (buf.look != look || buf.steps < 0 || pending >= NOTE_HISTORY || pending < 0) {
+        for (col in 0 until NOTE_HISTORY) buf.writeColumn(f, col, look)
+    } else {
+        var s = buf.steps
+        while (s < f.noteSteps) {
+            buf.writeColumn(f, (s % NOTE_HISTORY).toInt(), look)
+            s++
+        }
+    }
+    buf.steps = f.noteSteps
+    buf.look = look
+    val image = buf.image ?: return
+
+    val showNames = look.names != NoteNames.HIDDEN
+    val left = if (showNames) m * 0.1f else m * 0.04f
+    val right = m * 0.03f
+    val top = m * 0.1f
+    val bottom = m * 0.05f
+    val w = size.width - left - right
+    val h = size.height - top - bottom
+    // Las [riverSpan] columnas más nuevas, de la más vieja (izquierda) a la más nueva (derecha).
+    val span = look.riverSpan.coerceIn(8, NOTE_HISTORY)
+    val start = ((f.noteHead - span) % NOTE_HISTORY + NOTE_HISTORY) % NOTE_HISTORY
+    val first = min(span, NOTE_HISTORY - start)
+    drawIntoCanvas { it.saveLayer(Rect(left, top, left + w, top + h), Paint()) }
+    val w1 = w * first / span
+    drawImage(
+        image,
+        srcOffset = IntOffset(start, 0),
+        srcSize = IntSize(first, rows),
+        dstOffset = IntOffset(left.toInt(), top.toInt()),
+        dstSize = IntSize(w1.toInt().coerceAtLeast(1), h.toInt()),
+        filterQuality = FilterQuality.Medium,
+    )
+    if (first < span) {
+        drawImage(
+            image,
+            srcOffset = IntOffset(0, 0),
+            srcSize = IntSize(span - first, rows),
+            dstOffset = IntOffset((left + w1).toInt(), top.toInt()),
+            dstSize = IntSize((w - w1).toInt().coerceAtLeast(1), h.toInt()),
+            filterQuality = FilterQuality.Medium,
+        )
+    }
+    // Lo que ya pasó se desvanece a la izquierda.
+    drawRect(
+        Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = left, endX = left + w * 0.2f),
+        topLeft = Offset(left, top),
+        size = Size(w * 0.2f, h),
+        blendMode = BlendMode.DstOut,
+    )
+    drawIntoCanvas { it.restore() }
+
+    if (showNames) {
+        val textSize = m * 0.03f
+        for (pc in 0 until 12) {
+            if (!look.sharps && isSharp(pc)) continue
+            val row = if (look.sharps) pc * 3 else NATURALS.indexOf(pc)
+            val y = top + h - (row + 0.5f) / rows * h
+            val name = look.name(pc) ?: continue
+            noteLabel(
+                name,
+                left - m * 0.018f,
+                y,
+                textSize,
+                look.colors[pc].copy(alpha = if (isSharp(pc)) 0.55f else 1f),
+                android.graphics.Paint.Align.RIGHT,
+            )
+        }
+    }
+}
+
+// ---- Rueda de notas
+
+/**
+ * Rueda de notas: las notas en círculo de quintas (Do arriba, Sol a la derecha…), que crecen y
+ * brillan cuando suenan, con una línea desde el centro. El centro mezcla los colores de lo que
+ * suena: un acorde consonante da un color vivo; uno disonante, grisáceo.
+ */
+private fun DrawScope.wheel(
+    f: VizFrame,
+    look: NoteLook,
+) {
+    val m = min(size.width, size.height)
+    val u = m / 540f
+    val cx = center.x
+    val cy = center.y + 8f * u
+    val rad = 168f * u
+    notes12(f.notes, noteTmp)
+    look.fold(noteTmp, noteVals)
+    val v = noteVals
+    val order = look.order
+    val n = order.size
+
+    drawCircle(Color.White.copy(alpha = 0.08f), radius = rad, center = Offset(cx, cy), style = Stroke(1.5f * u))
+    val (mix, total) = mixNotes(v, look)
+    val energy = min(1f, total / 3.2f)
+    // Centro con el color de lo que suena.
+    val cr = (60f + energy * 70f) * u * 1.8f
+    drawCircle(
+        Brush.radialGradient(
+            0f to mix.copy(alpha = 0.85f * energy + 0.1f),
+            0.45f to mix.copy(alpha = 0.35f * energy),
+            1f to mix.copy(alpha = 0f),
+            center = Offset(cx, cy),
+            radius = cr,
+        ),
+        radius = cr,
+        center = Offset(cx, cy),
+        blendMode = BlendMode.Plus,
+    )
+    for (i in 0 until n) {
+        val pc = order[i]
+        val x = v[pc]
+        if (x < 0.08f) continue
+        val a = TWO_PI * i / n - PI.toFloat() / 2f
+        val end = Offset(cx + cos(a) * rad, cy + sin(a) * rad)
+        val c = look.colors[pc]
+        drawLine(
+            Brush.linearGradient(listOf(c.copy(alpha = 0f), c.copy(alpha = x * 0.55f)), start = Offset(cx, cy), end = end),
+            Offset(cx, cy),
+            end,
+            strokeWidth = (2f + x * 6f) * u,
+            blendMode = BlendMode.Plus,
+        )
+    }
+    for (i in 0 until n) {
+        val pc = order[i]
+        val x = v[pc]
+        val a = TWO_PI * i / n - PI.toFloat() / 2f
+        val p = Offset(cx + cos(a) * rad, cy + sin(a) * rad)
+        val c = look.colors[pc]
+        val r = (12f + x * 34f) * u * 2.4f
+        drawCircle(
+            Brush.radialGradient(
+                0f to c.copy(alpha = 0.25f + x * 0.75f),
+                0.35f to c.copy(alpha = 0.12f + x * 0.45f),
+                1f to c.copy(alpha = 0f),
+                center = p,
+                radius = r,
+            ),
+            radius = r,
+            center = p,
+            blendMode = BlendMode.Plus,
+        )
+    }
+    for (i in 0 until n) {
+        val pc = order[i]
+        val x = v[pc]
+        val a = TWO_PI * i / n - PI.toFloat() / 2f
+        val c = look.colors[pc]
+        val dot = lerp(c, Color.White, 0.65f * min(1f, x * 1.3f))
+        drawCircle(lerp(c.copy(alpha = 1f), dot, 0.5f), radius = (5f + x * 7f) * u, center = Offset(cx + cos(a) * rad, cy + sin(a) * rad))
+        val name = look.name(pc) ?: continue
+        noteLabel(name, cx + cos(a) * (rad + 42f * u), cy + sin(a) * (rad + 42f * u), (12f + x * 4f) * u * 1.15f, Color.White.copy(alpha = 0.35f + x * 0.65f))
+    }
+}
+
+// ---- Prisma de notas
+
+/**
+ * Prisma de notas: como el Prisma, pero cada nota es un foco de luz alrededor de la bola (en
+ * círculo de quintas, girando muy despacio) que se enciende cuando suena; así cada acorde pinta
+ * la luz de otro color. El resplandor de fondo toma el color del "tono" de la canción
+ * ([VizFrame.key]: las notas de los últimos ~6 s). Partículas del color de la nota más cercana.
+ */
+private fun DrawScope.notePrism(
+    f: VizFrame,
+    time: Float,
+    look: NoteLook,
+) {
+    val m = min(size.width, size.height)
+    val r0 = m * 0.27f * (1f + 0.07f * f.beat)
+    val out = m / 2f
+    var slowBass = 0f
+    for (i in 0 until 8) slowBass += f.slow[i]
+    slowBass /= 8f
+    val kick = (f.energy - slowBass).coerceAtLeast(0f)
+    val bass = min(1.35f, min(1.3f, f.energy * 1.15f + kick * 1.6f) * 0.75f + f.beat * 0.55f)
+
+    notes12(f.notes, noteTmp)
+    look.fold(noteTmp, noteVals)
+    val v = noteVals
+    val order = look.order
+    val n = order.size
+    val angles = FloatArray(n) { i -> TWO_PI * i / n - PI.toFloat() / 2f + time * 0.06f }
+    val sigma = if (n == 12) 0.34f else 0.5f
+    // Color del tono de la canción.
+    look.fold(f.key, noteTmp)
+    val keyColor = mixNotes(noteTmp, look).first
+
+    drawIntoCanvas { it.saveLayer(Rect(center.x - out, center.y - out, center.x + out, center.y + out), Paint()) }
+    // 0) Resplandor del color de la canción.
+    drawCircle(
+        Brush.radialGradient(
+            0f to keyColor.copy(alpha = 0.55f),
+            r0 / out to keyColor.copy(alpha = 0.55f),
+            1f to keyColor.copy(alpha = 0f),
+            center = center,
+            radius = out,
+        ),
+        radius = out,
+    )
+    // 1) Anillo: cada punto mezcla las notas cercanas, pesando por lo fuerte que suenan.
+    val steps = 120
+    val ring =
+        Array(steps + 1) { j ->
+            val a = TWO_PI * j / steps
+            var ws = 0f
+            var r = 0f
+            var g = 0f
+            var b = 0f
+            var p = 0f
+            for (i in 0 until n) {
+                val pc = order[i]
+                val d = abs(((a - angles[i]) % TWO_PI + 3f * PI.toFloat()) % TWO_PI - PI.toFloat())
+                val w = exp(-(d / sigma) * (d / sigma)) * (0.05f + v[pc]) + 1e-6f
+                val c = look.colors[pc]
+                ws += w
+                r += c.red * w
+                g += c.green * w
+                b += c.blue * w
+                p += (0.12f + v[pc] * 0.95f) * w
+            }
+            val mixed = lerp(Color(r / ws, g / ws, b / ws), keyColor, 0.15f)
+            j / steps.toFloat() to mixed.copy(alpha = (p / ws * 1.05f).coerceIn(0f, 1f))
+        }
+    drawCircle(Brush.sweepGradient(*ring, center = center), radius = out)
+    // 2) Focos de las notas que suenan.
+    for (i in 0 until n) {
+        val pc = order[i]
+        val x = v[pc]
+        if (x < 0.04f) continue
+        val c = look.colors[pc]
+        val p = Offset(center.x + cos(angles[i]) * r0 * 0.8f, center.y + sin(angles[i]) * r0 * 0.8f)
+        val reach = r0 * (0.45f + x * 0.75f)
+        drawCircle(
+            Brush.radialGradient(
+                0f to lerp(c, Color.White, 0.12f).copy(alpha = x * 0.7f),
+                0.45f to c.copy(alpha = x * 0.45f),
+                1f to c.copy(alpha = 0f),
+                center = p,
+                radius = reach,
+            ),
+            radius = reach,
+            center = p,
+            blendMode = BlendMode.Plus,
+        )
+    }
+    // 3) Filo blanco que destella con el bombo.
+    val edge = r0 * 1.2f
+    val edgeA = (0.5f + bass * 0.3f).coerceAtMost(1f)
+    drawCircle(
+        Brush.radialGradient(
+            0f to Color.White.copy(alpha = edgeA),
+            r0 / edge to Color.White.copy(alpha = edgeA),
+            (r0 * 1.06f) / edge to Color.White.copy(alpha = 0.12f),
+            1f to Color.White.copy(alpha = 0f),
+            center = center,
+            radius = edge,
+        ),
+        radius = edge,
+        blendMode = BlendMode.Plus,
+    )
+    // 4) Máscara: fuerte pegada al disco y se apaga suave hasta el fondo.
+    val l1 = r0 * 0.05f
+    val l2 = r0 * (0.2f + bass * 0.2f)
+    val l3 = r0 * (0.55f + bass * 0.35f)
+    val l4 = r0 * (1.4f + bass * 0.5f)
+    val maskSteps = 40
+    val mask = ArrayList<Pair<Float, Color>>(maskSteps + 2)
+    mask += 0f to Color.Black
+    for (k in 0..maskSteps) {
+        val x = (k / maskSteps.toFloat()).pow(1.5f)
+        val d = x * (out - r0)
+        val fade = (1f - x * x).let { it * it }
+        val light =
+            (0.9f * exp(-d / l1) + (0.6f + bass * 0.3f) * exp(-d / l2) + (0.34f + bass * 0.18f) * exp(-d / l3) + 0.2f * exp(-d / l4))
+                .coerceAtMost(1f) * fade
+        mask += (r0 + d) / out to Color.Black.copy(alpha = light)
+    }
+    drawCircle(Brush.radialGradient(*mask.toTypedArray(), center = center, radius = out), radius = out, blendMode = BlendMode.DstIn)
+    drawIntoCanvas { it.restore() }
+
+    particles3d(r0, f) { a ->
+        var best = order[0]
+        var bestW = -1f
+        for (i in 0 until n) {
+            val d = abs(((a - angles[i]) % TWO_PI + 3f * PI.toFloat()) % TWO_PI - PI.toFloat())
+            val w = (0.05f + v[order[i]]) * exp(-(d / 0.6f) * (d / 0.6f))
+            if (w > bestW) {
+                bestW = w
+                best = order[i]
+            }
+        }
+        lerp(look.colors[best], Color.White, 0.25f)
+    }
+    drawCircle(Color(0xFF020306), radius = r0)
 }

@@ -98,6 +98,21 @@ import com.bismopower.app.ui.player.visualizer.VizPalette
 import com.bismopower.app.ui.player.visualizer.VizStyle
 import com.bismopower.app.ui.player.visualizer.customColor
 import com.bismopower.app.ui.player.visualizer.drawViz
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.mutableIntStateOf
+import com.bismopower.app.data.AppSettings
+import com.bismopower.app.ui.common.Segmented
+import com.bismopower.app.ui.player.visualizer.NoteLook
+import com.bismopower.app.ui.player.visualizer.NoteNames
+import com.bismopower.app.ui.player.visualizer.NotePreset
+import com.bismopower.app.ui.player.visualizer.LETTER_NAMES
+import com.bismopower.app.ui.player.visualizer.SOLFEGE_NAMES
+import com.bismopower.app.ui.player.visualizer.isSharp
+import com.bismopower.app.ui.player.visualizer.noteColors
+import com.bismopower.app.ui.player.visualizer.parseNoteHues
+import com.bismopower.app.ui.player.visualizer.presetHues
 import com.bismopower.app.ui.theme.LocalBismo
 import com.bismopower.app.ui.theme.T
 import kotlinx.coroutines.delay
@@ -646,6 +661,13 @@ private fun ColumnScope.PlaylistMenu(
 
 @Composable
 private fun ColumnScope.VisualizerSheet(sheet: Sheet.Visualizer) {
+    // Con los ajustes de notas la hoja crece: se desplaza si no cabe.
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
+    Column(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState())) { VisualizerSheetBody(sheet) }
+}
+
+@Composable
+private fun ColumnScope.VisualizerSheetBody(sheet: Sheet.Visualizer) {
     val c = LocalBismo.current
     val app = LocalContext.current.container
     val settings by app.settings.flow.collectAsState(initial = null)
@@ -669,6 +691,7 @@ private fun ColumnScope.VisualizerSheet(sheet: Sheet.Visualizer) {
         app.appScope.launch { app.settings.setVizCustom(h, sa) }
     }
     val colors = palette.colors(sheet.accent, hue, sat)
+    val noteLook = remember(settings) { NoteLook.from(settings) }
 
     SheetTitle("Visualizador")
     Text(
@@ -710,7 +733,7 @@ private fun ColumnScope.VisualizerSheet(sheet: Sheet.Visualizer) {
                                 )
                             CoverMode.NONE, CoverMode.BALL -> Unit
                         }
-                        drawViz(s, PreviewFrame, colors, 0f, light = !c.dark)
+                        drawViz(s, PreviewFrame, colors, 0f, light = !c.dark, notes = noteLook)
                     }
                     Text(s.label, style = T.tiny, color = if (on) c.accent else c.text, modifier = Modifier.padding(vertical = 4.dp))
                 }
@@ -718,38 +741,143 @@ private fun ColumnScope.VisualizerSheet(sheet: Sheet.Visualizer) {
             repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
-    Text("Color", style = T.title, color = c.text, modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 8.dp))
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(VizPalette.entries, key = { it.id }) { p ->
-            val on = p == palette
+    // Los estilos de notas no usan la paleta: tienen sus propios colores por nota.
+    if (style.notes) {
+        NoteSettings(settings, style)
+    } else {
+        Text("Color", style = T.title, color = c.text, modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(VizPalette.entries, key = { it.id }) { p ->
+                val on = p == palette
+                Column(
+                    Modifier
+                        .width(58.dp)
+                        .clip(Corners.button)
+                        .clickable { app.appScope.launch { app.settings.set(SettingsRepository.VIZ_PALETTE, p.id) } }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .border(2.5.dp, if (on) c.accent else Color.Transparent, CircleShape)
+                            .padding(5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (p == VizPalette.CUSTOM) Brush.sweepGradient(RAINBOW) else Brush.linearGradient(p.colors(sheet.accent)),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (p == VizPalette.CUSTOM) {
+                            Box(
+                                Modifier
+                                    .size(18.dp)
+                                    .border(2.dp, Color.White, CircleShape)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(customColor(hue, sat)),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(p.label, style = T.tiny, color = if (on) c.text else c.muted, maxLines = 1)
+                }
+            }
+        }
+        if (palette == VizPalette.CUSTOM) {
+            Spacer(Modifier.height(10.dp))
+            Text("Tono", style = T.small, color = c.muted, modifier = Modifier.padding(start = 6.dp))
+            ColorBar(
+                brush = Brush.horizontalGradient(RAINBOW),
+                value = hue / 360f,
+                thumb = customColor(hue, 1f),
+                onChange = {
+                    editing = true
+                    hue = it * 360f
+                },
+                onDone = ::saveCustom,
+            )
+            Text("Intensidad", style = T.small, color = c.muted, modifier = Modifier.padding(start = 6.dp))
+            ColorBar(
+                brush = Brush.horizontalGradient(listOf(Color.White, customColor(hue, 1f))),
+                value = sat,
+                thumb = customColor(hue, sat),
+                onChange = {
+                    editing = true
+                    sat = it
+                },
+                onDone = ::saveCustom,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- colores de las notas
+
+/**
+ * Ajustes de los estilos de notas (Río, Rueda y Prisma de notas): juego de colores, color de cada
+ * nota (tocar una nota y mover la barra), girar todos los colores, intensidad, sostenidos,
+ * nombres, velocidad del río y afinación. Las barras cambian en vivo y se guardan al soltar.
+ */
+@Composable
+private fun NoteSettings(
+    settings: AppSettings?,
+    style: VizStyle,
+) {
+    val c = LocalBismo.current
+    val app = LocalContext.current.container
+    val s = settings ?: return
+    val preset = NotePreset.of(s.notePreset)
+    var rotate by remember { mutableFloatStateOf(s.noteRotate) }
+    var sat by remember { mutableFloatStateOf(s.noteSat) }
+    var hues by remember { mutableStateOf(presetHues(preset, parseNoteHues(s.noteHues))) }
+    var customDraft by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var picked by remember { mutableIntStateOf(-1) }
+    LaunchedEffect(s.noteRotate, s.noteSat, s.notePreset, s.noteHues) {
+        if (!editing) {
+            rotate = s.noteRotate
+            sat = s.noteSat
+            hues = presetHues(NotePreset.of(s.notePreset), parseNoteHues(s.noteHues))
+            customDraft = false
+        }
+    }
+    val shown =
+        if (customDraft || preset == NotePreset.CUSTOM) {
+            noteColors(NotePreset.CUSTOM, hues, rotate, sat)
+        } else {
+            noteColors(preset, parseNoteHues(s.noteHues), rotate, sat)
+        }
+    val names = NoteNames.of(s.noteNames)
+    fun label(pc: Int) = if (names == NoteNames.LETTERS) LETTER_NAMES[pc] else SOLFEGE_NAMES[pc]
+    fun save(block: suspend () -> Unit) {
+        editing = false
+        app.appScope.launch { block() }
+    }
+
+    Text("Colores de las notas", style = T.title, color = c.text, modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 8.dp))
+    // Juegos de colores: cada uno con su rueda de 12 colores.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        NotePreset.entries.forEach { p ->
+            val on = p == preset && !customDraft || (customDraft && p == NotePreset.CUSTOM)
+            val cols = noteColors(p, parseNoteHues(s.noteHues), if (p == preset) rotate else 0f, if (p == preset) sat else 1f)
             Column(
                 Modifier
-                    .width(58.dp)
+                    .weight(1f)
                     .clip(Corners.button)
-                    .clickable { app.appScope.launch { app.settings.set(SettingsRepository.VIZ_PALETTE, p.id) } }
+                    .clickable { app.appScope.launch { app.settings.set(SettingsRepository.NOTE_PRESET, p.id) } }
                     .padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
+                Canvas(
                     Modifier
                         .size(44.dp)
                         .border(2.5.dp, if (on) c.accent else Color.Transparent, CircleShape)
-                        .padding(5.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (p == VizPalette.CUSTOM) Brush.sweepGradient(RAINBOW) else Brush.linearGradient(p.colors(sheet.accent)),
-                        ),
-                    contentAlignment = Alignment.Center,
+                        .padding(5.dp),
                 ) {
-                    if (p == VizPalette.CUSTOM) {
-                        Box(
-                            Modifier
-                                .size(18.dp)
-                                .border(2.dp, Color.White, CircleShape)
-                                .padding(2.dp)
-                                .clip(CircleShape)
-                                .background(customColor(hue, sat)),
-                        )
+                    val order = IntArray(12) { (it * 7) % 12 }
+                    order.forEachIndexed { i, pc ->
+                        drawArc(cols[pc], startAngle = -90f - 15f + i * 30f, sweepAngle = 30.5f, useCenter = true)
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -757,31 +885,134 @@ private fun ColumnScope.VisualizerSheet(sheet: Sheet.Visualizer) {
             }
         }
     }
-    if (palette == VizPalette.CUSTOM) {
-        Spacer(Modifier.height(10.dp))
-        Text("Tono", style = T.small, color = c.muted, modifier = Modifier.padding(start = 6.dp))
+    Text(
+        "Toca una nota para cambiar su color",
+        style = T.small,
+        color = c.muted,
+        modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 6.dp),
+    )
+    listOf(0 until 6, 6 until 12).forEach { range ->
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            range.forEach { pc ->
+                val on = picked == pc
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(Corners.button)
+                        .clickable { picked = if (on) -1 else pc }
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .border(2.dp, if (on) c.text else Color.Transparent, CircleShape)
+                            .padding(3.dp)
+                            .clip(CircleShape)
+                            .background(shown[pc].copy(alpha = if (!s.noteSharps && isSharp(pc)) 0.35f else 1f)),
+                    )
+                    Text(label(pc), style = T.tiny, color = if (on) c.text else c.muted, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
+                }
+            }
+        }
+    }
+    if (picked >= 0) {
+        val pc = picked
+        Text("Color de ${label(pc)}", style = T.small, color = c.muted, modifier = Modifier.padding(start = 6.dp))
         ColorBar(
             brush = Brush.horizontalGradient(RAINBOW),
-            value = hue / 360f,
-            thumb = customColor(hue, 1f),
+            value = ((hues[pc] + rotate) % 360f + 360f) % 360f / 360f,
+            thumb = shown[pc],
             onChange = {
                 editing = true
-                hue = it * 360f
+                // Al tocar una nota los colores pasan a "Mis colores", con el giro ya aplicado.
+                if (!customDraft && (preset != NotePreset.CUSTOM || rotate != 0f)) {
+                    hues = hues.map { h -> ((h + rotate) % 360f + 360f) % 360f }
+                    rotate = 0f
+                }
+                customDraft = true
+                hues = hues.toMutableList().also { l -> l[pc] = ((it * 360f - rotate) % 360f + 360f) % 360f }
             },
-            onDone = ::saveCustom,
-        )
-        Text("Intensidad", style = T.small, color = c.muted, modifier = Modifier.padding(start = 6.dp))
-        ColorBar(
-            brush = Brush.horizontalGradient(listOf(Color.White, customColor(hue, 1f))),
-            value = sat,
-            thumb = customColor(hue, sat),
-            onChange = {
-                editing = true
-                sat = it
+            onDone = {
+                val h = hues
+                save { app.settings.setNoteHues(h) }
             },
-            onDone = ::saveCustom,
         )
     }
+    Text("Girar todos los colores", style = T.small, color = c.muted, modifier = Modifier.padding(start = 6.dp, top = 4.dp))
+    ColorBar(
+        brush = Brush.horizontalGradient(RAINBOW),
+        value = rotate / 360f,
+        thumb = shown[0],
+        onChange = {
+            editing = true
+            rotate = it * 360f
+        },
+        onDone = {
+            val r = rotate
+            save { app.settings.set(SettingsRepository.NOTE_ROTATE, r) }
+        },
+    )
+    Text("Intensidad", style = T.small, color = c.muted, modifier = Modifier.padding(start = 6.dp))
+    ColorBar(
+        brush = Brush.horizontalGradient(listOf(Color(0xFFBDBDC4), shown[0].copy(alpha = 1f))),
+        value = (sat - 0.3f) / 0.7f,
+        thumb = shown[0],
+        onChange = {
+            editing = true
+            sat = 0.3f + it * 0.7f
+        },
+        onDone = {
+            val v = sat
+            save { app.settings.set(SettingsRepository.NOTE_SAT, v) }
+        },
+    )
+    NoteOption("Sostenidos (#)", listOf("Con sostenidos", "Sin sostenidos"), if (s.noteSharps) 0 else 1) {
+        app.appScope.launch { app.settings.set(SettingsRepository.NOTE_SHARPS, it == 0) }
+    }
+    NoteOption("Nombres de las notas", NoteNames.entries.map { it.label }, NoteNames.entries.indexOf(names)) {
+        app.appScope.launch { app.settings.set(SettingsRepository.NOTE_NAMES, NoteNames.entries[it].id) }
+    }
+    if (style == VizStyle.RIVER) {
+        NoteOption("Velocidad del río", listOf("Lento", "Normal", "Rápido"), s.riverSpeed) {
+            app.appScope.launch { app.settings.set(SettingsRepository.RIVER_SPEED, it) }
+        }
+    }
+    NoteOption("Afinación", A4_OPTIONS.map { "La ${it.toInt()}" }, A4_OPTIONS.indexOf(s.noteA4).coerceAtLeast(0)) {
+        app.appScope.launch { app.settings.set(SettingsRepository.NOTE_A4, A4_OPTIONS[it]) }
+    }
+    Text(
+        "Volver a los colores de fábrica",
+        style = T.label,
+        color = c.accent,
+        modifier =
+            Modifier
+                .padding(top = 12.dp)
+                .clip(Corners.button)
+                .clickable {
+                    picked = -1
+                    app.appScope.launch {
+                        app.settings.set(SettingsRepository.NOTE_PRESET, NotePreset.FIFTHS.id)
+                        app.settings.set(SettingsRepository.NOTE_ROTATE, 0f)
+                        app.settings.set(SettingsRepository.NOTE_SAT, 1f)
+                    }
+                }.padding(horizontal = 6.dp, vertical = 8.dp),
+    )
+}
+
+private val A4_OPTIONS = listOf(440f, 442f, 432f)
+
+/** Título pequeño + botones de opción, para los ajustes de notas. */
+@Composable
+private fun NoteOption(
+    title: String,
+    options: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val c = LocalBismo.current
+    Text(title, style = T.small, color = c.muted, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 6.dp))
+    Segmented(options, selected, onSelect)
 }
 
 /** Todos los tonos, para la barra de "Mi color". */

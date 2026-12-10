@@ -44,6 +44,23 @@ data class AppSettings(
     val hideDuplicates: Boolean = true,
     /** Tamaño del nombre de las canciones en las listas: 0 pequeña, 1 normal, 2 grande, 3 muy grande. */
     val songTextSize: Int = 1,
+    // ---- Colores de las notas (Río, Rueda y Prisma de notas)
+    /** FIFTHS (círculo de quintas), CHROMATIC, SCRIABIN o CUSTOM. */
+    val notePreset: String = "FIFTHS",
+    /** Tono (0–360) de cada una de las 12 notas para "Mis colores", separados por comas. Vacío = los de Quintas. */
+    val noteHues: String = "",
+    /** Gira todos los colores de las notas (0–360 grados). */
+    val noteRotate: Float = 0f,
+    /** Intensidad del color de las notas (0,3 a 1). */
+    val noteSat: Float = 1f,
+    /** false = sin sostenidos: solo Do Re Mi Fa Sol La Si (lo de los sostenidos se reparte a sus vecinas). */
+    val noteSharps: Boolean = true,
+    /** SOLFEGE (Do Re Mi), LETTERS (C D E) o HIDDEN. */
+    val noteNames: String = "SOLFEGE",
+    /** Velocidad del río: 0 lento, 1 normal, 2 rápido. */
+    val riverSpeed: Int = 1,
+    /** Afinación: frecuencia del La4 (440, 442 o 432 Hz). */
+    val noteA4: Float = 440f,
 )
 
 /** Escala del nombre de las canciones para cada opción de [AppSettings.songTextSize]. */
@@ -70,6 +87,14 @@ class SettingsRepository(
         val VIZ_CUSTOM_SAT = floatPreferencesKey("viz_custom_sat")
         val HIDE_DUPLICATES = booleanPreferencesKey("hide_duplicates")
         val SONG_TEXT_SIZE = intPreferencesKey("song_text_size")
+        val NOTE_PRESET = stringPreferencesKey("note_preset")
+        val NOTE_HUES = stringPreferencesKey("note_hues")
+        val NOTE_ROTATE = floatPreferencesKey("note_rotate")
+        val NOTE_SAT = floatPreferencesKey("note_sat")
+        val NOTE_SHARPS = booleanPreferencesKey("note_sharps")
+        val NOTE_NAMES = stringPreferencesKey("note_names")
+        val RIVER_SPEED = intPreferencesKey("river_speed")
+        val NOTE_A4 = floatPreferencesKey("note_a4")
     }
 
     val flow: Flow<AppSettings> =
@@ -93,6 +118,14 @@ class SettingsRepository(
                 vizCustomSat = p[VIZ_CUSTOM_SAT] ?: d.vizCustomSat,
                 hideDuplicates = p[HIDE_DUPLICATES] ?: d.hideDuplicates,
                 songTextSize = (p[SONG_TEXT_SIZE] ?: d.songTextSize).coerceIn(0, SONG_TEXT_SCALES.lastIndex),
+                notePreset = p[NOTE_PRESET] ?: d.notePreset,
+                noteHues = p[NOTE_HUES] ?: d.noteHues,
+                noteRotate = p[NOTE_ROTATE] ?: d.noteRotate,
+                noteSat = (p[NOTE_SAT] ?: d.noteSat).coerceIn(0.3f, 1f),
+                noteSharps = p[NOTE_SHARPS] ?: d.noteSharps,
+                noteNames = p[NOTE_NAMES] ?: d.noteNames,
+                riverSpeed = (p[RIVER_SPEED] ?: d.riverSpeed).coerceIn(0, 2),
+                noteA4 = p[NOTE_A4] ?: d.noteA4,
             )
         }
 
@@ -114,6 +147,14 @@ class SettingsRepository(
         context.dataStore.edit {
             it[SONG_SORT] = sort
             if (sort == "SHUFFLE") it[SHUFFLE_SEED] = System.nanoTime()
+        }
+    }
+
+    /** Guarda el color de una nota y deja elegidos "Mis colores" (parte de los colores que se veían). */
+    suspend fun setNoteHues(hues: List<Float>) {
+        context.dataStore.edit {
+            it[NOTE_HUES] = hues.joinToString(",") { h -> "%.1f".format(java.util.Locale.US, h) }
+            it[NOTE_PRESET] = "CUSTOM"
         }
     }
 

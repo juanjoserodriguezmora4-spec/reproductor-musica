@@ -90,6 +90,7 @@ import com.bismopower.app.ui.common.BI
 import com.bismopower.app.ui.common.Thumb
 import com.bismopower.app.ui.common.fmtDuration
 import com.bismopower.app.ui.player.visualizer.VisualizerView
+import com.bismopower.app.ui.player.visualizer.NoteLook
 import com.bismopower.app.ui.player.visualizer.VizPalette
 import com.bismopower.app.ui.player.visualizer.VizStyle
 import com.bismopower.app.ui.sheets.LocalSheets
@@ -138,6 +139,7 @@ fun PlayerScreen(
     val appSettings by app.settings.flow.collectAsStateWithLifecycle(initialValue = null)
     val view = appSettings?.playerView ?: "COVER"
     val vizStyle = VizStyle.of(appSettings?.vizStyle ?: "")
+    val noteLook = remember(appSettings) { NoteLook.from(appSettings) }
     val vizColors =
         VizPalette.of(appSettings?.vizPalette ?: "").colors(
             colors.accent,
@@ -240,6 +242,8 @@ fun PlayerScreen(
                             onTap = { player.toggle() },
                             onOpenSettings = { sheets.open(Sheet.Visualizer(colors.accent)) },
                             modifier = Modifier.fillMaxSize(),
+                            notes = noteLook,
+                            noteA4 = appSettings?.noteA4 ?: 440f,
                         )
                     } else if (mode == "LYRICS") {
                         LyricsView(

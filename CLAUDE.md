@@ -53,7 +53,8 @@ app/src/main/java/com/bismopower/app/
   ui/player/LyricsView     Letra en el lugar de la carátula; la línea actual se ilumina
   widget/                  Widget 4×1 (RemoteViews): PlayerWidget, WidgetUpdater, WidgetSync
   audio/AudioAnalyzer.kt   Copia en mono del audio (AnalyzerTap, después del ecualizador) para el visualizador
-  ui/player/visualizer/    Spectrum (FFT 2048, 64 bandas + bajo con FFT 16384), VizStyles (12 estilos + paletas), VisualizerView
+  ui/player/visualizer/    Spectrum (FFT 2048, 64 bandas + bajo con FFT 16384 + notas), VizStyles (15 estilos + paletas), VisualizerView
+  ui/player/visualizer/NoteColors  Colores de las notas (juegos, girar, intensidad, mis colores) y NoteLook (sostenidos, nombres, río)
   ui/library/SongSort.kt   Orden de Canciones (nombre, artista, álbum, recientes, duración, mezclada)
   data/Settings.kt         DataStore: tema, color, reducir transparencia, carpetas de música
   data/db/BismoDatabase.kt Room: TrackEntity, consultas de álbumes/artistas/carpetas
@@ -285,6 +286,29 @@ Reglas:
   (CUSTOM: tono `vizCustomHue` 0–360 e intensidad `vizCustomSat` 0–1, elegidos con dos barras
   en `Sheet.Visualizer`; se guardan al soltar con `setVizCustom`). Se guardan en Ajustes
   (`vizStyle`, `vizPalette`) igual que la vista del centro del reproductor (`playerView`: COVER/LYRICS/VIZ)
+- Estilos de notas (cromestesia, `VizStyle.notes`): Prisma de notas, Río de notas y Rueda de notas.
+  Motor en `Spectrum` (solo con `wantNotes`, dentro de `stepBass` a 60 por segundo, con la misma
+  FFT de 16384): bins de 50 a 2000 Hz → 36 casillas (3 por semitono, Do = 0) según `noteA4`;
+  raíz de la magnitud; forma relativa `((x/máx − 0,32)/0,68)^1,6 × nivel`, nivel contra `noteRef`
+  (sube al instante, baja 0,25 dB/s, rango 30 dB); ataque 0,5, caída 0,08. `key` = las 12 notas
+  promediadas ~6 s (tono de la canción). Historial de 256 columnas (`noteHistory`, `noteHead`,
+  `noteSteps`). Probado con kotlinc contra la vista previa aprobada (diferencia media 0,001)
+  - Colores: `NoteLook` (de `NoteColors.kt`, armado con `NoteLook.from(settings)`). Juegos: Quintas
+    (tono = quinta·30°, notas vecinas en armonía = colores vecinos), Cromático, Scriabin y "Mis
+    colores" (`noteHues`, 12 tonos; tocar una nota en la hoja la pasa a Mis colores). Además girar
+    todos (`noteRotate`), intensidad (`noteSat` 0,3–1), sostenidos (sin ellos cada # reparte su
+    valor a las dos naturales vecinas: `fold`), nombres (Do Re Mi / C D E / ninguno), velocidad
+    del río (`riverSpeed` → `RIVER_SPANS` 256/160/96 columnas) y afinación (La 440/442/432)
+  - Río: imagen de 256 × 36 (o 7) en `RiverBuffer` (una por `VizFrame`, WeakHashMap), anillo
+    alineado con `noteHistory`: solo se escriben las columnas nuevas (todo de nuevo si cambia
+    `NoteLook`). Celdas transparentes donde no suena (para que el tema claro invierta bien), se
+    estira con `FilterQuality.Medium` y la izquierda se desvanece
+  - Rueda: notas en el orden de `look.order` (quintas, o 7 naturales), crecen al sonar, rayos
+    desde el centro; el centro mezcla los colores (gris si las notas están muy separadas)
+  - Prisma de notas: como el Prisma, con un foco por nota (σ 0,34; 0,5 sin sostenidos) girando
+    despacio, resplandor del color de `key` y partículas del color de la nota más cercana
+  - La hoja del visualizador muestra "Colores de las notas" en vez de la paleta con estos estilos
+    (y se desplaza si no cabe)
 - En el visualizador: deslizar a los lados cambia de estilo, un toque pausa, el botón de la
   esquina abre `Sheet.Visualizer` (miniaturas dibujadas con `PreviewFrame`)
 

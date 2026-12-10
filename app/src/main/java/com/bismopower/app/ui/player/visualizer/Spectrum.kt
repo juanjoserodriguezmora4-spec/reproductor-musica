@@ -4,6 +4,8 @@ import com.bismopower.app.audio.AudioAnalyzer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.log2
 import kotlin.math.exp
 import kotlin.math.log10
 import kotlin.math.max
@@ -61,6 +63,36 @@ interface VizFrame {
 
     /** Fase del bamboleo de las partículas (también se acelera con el bajo). */
     val wobble: Float
+
+    /**
+     * Notas que suenan ahora: [NOTE_FINE] casillas, 3 por semitono (Do = 0, Do + 1/3, Do − 1/3 en
+     * la 35…), de 0 a 1. Solo se calcula si el estilo lo pide ([Spectrum.wantNotes]).
+     */
+    val notes: FloatArray
+
+    /** Las 12 notas promediadas en unos 6 segundos: el "tono" de la canción. */
+    val key: FloatArray
+
+    /**
+     * Historial del río de notas: [NOTE_HISTORY] columnas de [NOTE_FINE] valores, en anillo.
+     * La columna más nueva es la anterior a [noteHead]; [noteSteps] cuenta cuántas se han escrito.
+     */
+    val noteHistory: FloatArray
+    val noteHead: Int
+    val noteSteps: Long
+}
+
+const val NOTE_FINE = 36
+const val NOTE_HISTORY = 256
+
+/** Valor de cada una de las 12 notas sumando sus 3 casillas finas (de 0 a 1). */
+fun notes12(
+    fine: FloatArray,
+    out: FloatArray,
+) {
+    for (pc in 0 until 12) {
+        out[pc] = min(1f, (fine[(pc * 3 + NOTE_FINE - 1) % NOTE_FINE] + fine[pc * 3] + fine[pc * 3 + 1]) / 1.6f)
+    }
 }
 
 /**
@@ -115,6 +147,32 @@ class Spectrum(
     override var wobble = 0f
         private set
 
+    // ---- Notas (estilos de cromestesia): de la misma FFT de 16384, de 50 a 2000 Hz
+
+    /** Lo pone el visualizador: true mientras el estilo elegido usa las notas. */
+    var wantNotes = false
+
+    /** Afinación (La4 en Hz): 440, 442 o 432. */
+    var noteA4 = 440f
+    override val notes = FloatArray(NOTE_FINE)
+    override val key = FloatArray(12)
+    override val noteHistory = FloatArray(NOTE_HISTORY * NOTE_FINE)
+    override var noteHead = 0
+        private set
+    override var noteSteps = 0L
+        private set
+    private val notesNow = FloatArray(NOTE_FINE)
+    private val notesRaw = FloatArray(NOTE_FINE)
+    private val keyTmp = FloatArray(12)
+    private var noteRef = -30f
+
+    /** Para cada bin de la FFT entre [noteLo] y [noteHi], su casilla fina (se rehace si cambia la frecuencia o la afinación). */
+    private var noteBin = IntArray(0)
+    private var noteLo = 0
+    private var noteHi = -1
+    private var noteRate = 0
+    private var noteTableA4 = 0f
+
     override fun bassAt(age: Int): FloatArray = bassHistory[((bassHead - age.coerceIn(0, BASS_HISTORY - 1)) % BASS_HISTORY + BASS_HISTORY) % BASS_HISTORY]
 
     /** Qué tanto se mueve todo; cuando llega a casi 0 con la música en pausa, se puede dejar de dibujar. */
@@ -158,7 +216,7 @@ class Spectrum(
             raw.fill(0f)
         }
 
-        if (wantBass) stepBass(dt, active, rate)
+        if (wantBass || wantNotes) stepBass(dt, active, rate)
 
         // Suavizado: sube rápido, baja despacio. Las marcas de pico caen solas.
         val up = min(1.0, dt * 28).toFloat()
@@ -219,10 +277,13 @@ class Spectrum(
         if (active) {
             analyzer.copy(playhead.toLong(), bassSamples)
             measureBass(rate)
+            if (wantNotes) measureNotes(rate)
         } else {
             bassNow.fill(0f)
+            notesNow.fill(0f)
         }
         repeat(steps) {
+            if (wantNotes) stepNotes()
             // Suavizado en el tiempo (casi nada, como el analizador del navegador que usan los videos).
             for (j in 0 until BASS_POINTS) bassAmp[j] = 0.1f * bassAmp[j] + 0.9f * bassNow[j]
             shapeBass()
@@ -250,6 +311,55 @@ class Spectrum(
             val b = sqrt(bassRe[k + 1] * bassRe[k + 1] + bassIm[k + 1] * bassIm[k + 1])
             bassNow[j] = (a * (1 - f) + b * f) * scale
         }
+    }
+
+    /**
+     * Croma: suma la amplitud (raíz) de cada bin de 50 a 2000 Hz en la casilla de su nota (3 por
+     * semitono: así se ve también lo que queda entre notas, como en el Chroma de BlueLab). Con la
+     * FFT de 16384 cada bin mide ~2,7 Hz y se separan los semitonos desde unos 50 Hz.
+     */
+    private fun measureNotes(rate: Int) {
+        if (rate != noteRate || noteA4 != noteTableA4) {
+            noteRate = rate
+            noteTableA4 = noteA4
+            val binHz = rate.toFloat() / BASS_N
+            noteLo = (50f / binHz).toInt().coerceAtLeast(1)
+            noteHi = (2000f / binHz).toInt().coerceAtMost(BASS_N / 2 - 1)
+            noteBin =
+                IntArray(noteHi - noteLo + 1) { i ->
+                    val f = (noteLo + i) * binHz
+                    val midi = 69f + 12f * log2(f / noteA4)
+                    (((midi * 3f).roundToInt() % NOTE_FINE) + NOTE_FINE) % NOTE_FINE
+                }
+        }
+        notesRaw.fill(0f)
+        for (i in noteBin.indices) {
+            val k = noteLo + i
+            notesRaw[noteBin[i]] += sqrt(sqrt(bassRe[k] * bassRe[k] + bassIm[k] * bassIm[k]))
+        }
+        // Forma relativa a la nota más fuerte (sin "piso": solo brillan las que suenan) por el nivel
+        // comparado con lo más fuerte reciente (en silencio queda oscuro, no "inflado").
+        var mx = 1e-9f
+        for (v in notesRaw) mx = max(mx, v)
+        val db = 20f * log10(mx)
+        noteRef = if (db > noteRef) db else max(-60f, noteRef - 0.25f / 60f)
+        val level = ((db - (noteRef - 30f)) / 30f).coerceIn(0f, 1f)
+        for (j in 0 until NOTE_FINE) {
+            notesNow[j] = ((notesRaw[j] / mx - 0.32f) / 0.68f).coerceIn(0f, 1f).pow(1.6f) * level
+        }
+    }
+
+    /** Un paso de 1/60 s: suavizado (sube rápido, baja despacio), tonalidad lenta e historial. */
+    private fun stepNotes() {
+        for (j in 0 until NOTE_FINE) {
+            val x = notesNow[j]
+            notes[j] += (x - notes[j]) * (if (x > notes[j]) 0.5f else 0.08f)
+        }
+        notes12(notes, keyTmp)
+        for (pc in 0 until 12) key[pc] += (keyTmp[pc] - key[pc]) * (1f / 360f)
+        System.arraycopy(notes, 0, noteHistory, noteHead * NOTE_FINE, NOTE_FINE)
+        noteHead = (noteHead + 1) % NOTE_HISTORY
+        noteSteps++
     }
 
     /**
@@ -437,6 +547,31 @@ object PreviewFrame : VizFrame {
 
     override val beat = 0.7f
     override val pulse = 0.4f
+
+    // Notas de muestra: un acorde de Do mayor (Do, Mi, Sol) con La de melodía; el río muestra
+    // acordes que cambian (Do – La menor – Fa – Sol).
+    private val sampleChords = listOf(intArrayOf(0, 4, 7), intArrayOf(9, 0, 4), intArrayOf(5, 9, 0), intArrayOf(7, 11, 2))
+    override val notes =
+        FloatArray(NOTE_FINE).also { n ->
+            n[0] = 0.95f
+            n[12] = 0.7f
+            n[21] = 0.8f
+            n[27] = 0.55f
+            n[1] = 0.25f
+            n[13] = 0.2f
+        }
+    override val key = FloatArray(12).also { k -> intArrayOf(0, 2, 4, 5, 7, 9, 11).forEach { k[it] = if (it == 0 || it == 7) 0.6f else 0.3f } }
+    override val noteHistory =
+        FloatArray(NOTE_HISTORY * NOTE_FINE).also { h ->
+            for (col in 0 until NOTE_HISTORY) {
+                val chord = sampleChords[(col / 64) % sampleChords.size]
+                chord.forEachIndexed { i, pc -> h[col * NOTE_FINE + pc * 3] = 0.85f - i * 0.18f }
+                val melody = intArrayOf(4, 7, 9, 7, 4, 2, 0, 2)[(col / 16) % 8]
+                h[col * NOTE_FINE + melody * 3] = 1f
+            }
+        }
+    override val noteHead = 0
+    override val noteSteps = NOTE_HISTORY.toLong()
     override val rush = 60f
     override val wobble = 4f
 }

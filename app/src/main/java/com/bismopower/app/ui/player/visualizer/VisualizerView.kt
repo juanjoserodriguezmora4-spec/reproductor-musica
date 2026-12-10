@@ -66,11 +66,15 @@ fun VisualizerView(
     onTap: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    notes: NoteLook = NoteLook.DEFAULT,
+    noteA4: Float = 440f,
 ) {
     val analyzer = LocalContext.current.container.audioEffects.analyzer
     val spectrum = remember { Spectrum(analyzer) }
     val playing by rememberUpdatedState(isPlaying)
     val usesBass by rememberUpdatedState(style.bass)
+    val usesNotes by rememberUpdatedState(style.notes)
+    val a4 by rememberUpdatedState(noteA4)
     var frame by remember { mutableLongStateOf(0L) }
     var spin by remember { mutableFloatStateOf(0f) }
     var seconds by remember { mutableFloatStateOf(0f) }
@@ -82,6 +86,8 @@ fun VisualizerView(
                 val dt = if (last == 0L) 0f else ((t - last) / 1e9f).coerceIn(0f, 0.1f)
                 last = t
                 spectrum.wantBass = usesBass
+                spectrum.wantNotes = usesNotes
+                spectrum.noteA4 = a4
                 spectrum.update(t, playing)
                 seconds += dt
                 if (playing) spin = (spin + dt * 360f / 24f) % 360f // una vuelta cada 24 s, como un disco lento
@@ -169,7 +175,7 @@ fun VisualizerView(
 
         Canvas(Modifier.fillMaxSize()) {
             frame.let { }
-            drawViz(style, spectrum, colors, seconds, light = light)
+            drawViz(style, spectrum, colors, seconds, light = light, notes = notes)
         }
 
         // Bola: la carátula va encima del dibujo y crece con el bajo, igual que la bola.
