@@ -37,7 +37,7 @@ private fun AudioDeviceInfo.toDac(): UsbDac {
                 AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
                 AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
                 AudioFormat.ENCODING_PCM_16BIT -> 16
-                else -> if (Build.VERSION.SDK_INT >= 31 && e == AudioFormat.ENCODING_PCM_8_24BIT) 24 else 0
+                else -> 0
             }
         if (b > bits) bits = b
     }
