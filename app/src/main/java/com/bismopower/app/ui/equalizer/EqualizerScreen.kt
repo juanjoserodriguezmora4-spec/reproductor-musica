@@ -1,5 +1,11 @@
 package com.bismopower.app.ui.equalizer
 
+import com.bismopower.app.audio.normalizationGainDb
+import com.bismopower.app.audio.UsbDac
+import com.bismopower.app.audio.OutputInfo
+import androidx.media3.common.C
+import androidx.compose.ui.text.style.TextOverflow
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -878,17 +884,20 @@ private fun QualityCard(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("Calidad", style = T.h2, color = c.text)
+        OutputBadge()
+        val songGain = songGainDb()
+        val thisSong = if (eq.normalize && songGain != null) ". Esta canción: ${fmtDb(songGain)} dB" else ""
         SwitchRow(
             icon = BI.Music,
             title = "Volumen parejo",
             detail =
                 when {
-                    !eq.normalize || measured.total == 0 -> "Hace que todas las canciones suenen igual de fuerte"
+                    !eq.normalize || measured.total == 0 -> "Lleva todas las canciones a −16 LUFS, sin saturar las bajitas"
                     measured.done < measured.total ->
-                        "Midiendo tus canciones: ${measured.done} de ${measured.total}. Cada una se ajusta la próxima vez que suene"
+                        "Midiendo tus canciones: ${measured.done} de ${measured.total}. Cada una se ajusta la próxima vez que suene$thisSong"
                     measured.failed > 0 ->
-                        "Listo: ${measured.total - measured.failed} canciones medidas (${measured.failed} no se pudieron leer)"
-                    else -> "Listo: ${measured.total} canciones medidas"
+                        "Listo: ${measured.total - measured.failed} canciones medidas (${measured.failed} no se pudieron leer)$thisSong"
+                    else -> "Listo: ${measured.total} canciones a −16 LUFS$thisSong"
                 },
             checked = eq.normalize,
             onChange = onNormalize,
@@ -921,11 +930,113 @@ private fun QualityCard(
         SwitchRow(
             icon = BI.Wave,
             title = "Alta precisión (32 bits)",
-            detail = "Entrega el sonido a Android sin recortarlo a 16 bits. Al cambiarlo la canción se corta un instante",
+            detail =
+                "El audio va en float de 32 bits desde el decodificador hasta Android, también los FLAC de 24 bits. " +
+                    "Apagada, se procesa en 16 bits. Al cambiarla la canción se corta un instante",
             checked = eq.hiRes,
             onChange = onHiRes,
         )
     }
+}
+
+/**
+ * Aviso de la salida: si hay un DAC USB conectado (nombre y lo que acepta) y lo que la app le
+ * está mandando a Android (frecuencia y bits). No sale nada hasta que algo suene o haya DAC.
+ */
+@Composable
+private fun OutputBadge() {
+    val c = LocalBismo.current
+    val app = LocalContext.current.container
+    val dac by app.outputs.dac.collectAsStateWithLifecycle()
+    val out by app.audioEffects.output.collectAsStateWithLifecycle()
+    val d = dac
+    val now = out
+    if (d == null && now == null) return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .clip(Corners.button)
+            .background(c.accent.copy(alpha = if (d != null) 0.14f else 0.07f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        if (d != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(BI.Wave, null, tint = c.accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "DAC USB: ${d.name}",
+                    style = T.label,
+                    color = c.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            dacCapabilities(d)?.let { Text(it, style = T.tiny, color = c.muted) }
+        }
+        if (now != null) {
+            Text(
+                "Sale hacia Android: ${fmtRate(now.sampleRate)} · ${encodingLabel(now.outEncoding)}",
+                style = T.tiny,
+                color = c.text,
+            )
+            Text(
+                if (now.hiResPath) {
+                    "Decodificado en ${encodingLabel(now.decodedEncoding)} y procesado en float: nada pasa por 16 bits"
+                } else {
+                    "Camino clásico: se procesa en 16 bits"
+                },
+                style = T.tiny,
+                color = c.muted,
+            )
+            if (d != null) Text(systemRateNote(now), style = T.tiny, color = c.muted)
+        }
+    }
+}
+
+private fun dacCapabilities(d: UsbDac): String? {
+    val parts = ArrayList<String>()
+    d.rates.maxOrNull()?.let { parts += "hasta ${fmtRate(it)}" }
+    if (d.bits > 0) parts += if (d.float) "${d.bits} bits (float)" else "${d.bits} bits"
+    return if (parts.isEmpty()) null else "Acepta " + parts.joinToString(" · ")
+}
+
+/** Qué hace Android con la frecuencia antes del DAC. */
+private fun systemRateNote(now: OutputInfo): String =
+    when {
+        now.mixerRate != null -> "Android abrió el DAC a ${fmtRate(now.mixerRate)}: llega sin convertir"
+        !now.hiResPath -> "Con Alta precisión, en Android 14 o más la app le pide al DAC la frecuencia de la canción"
+        Build.VERSION.SDK_INT >= 34 -> "El DAC no ofrece ${fmtRate(now.sampleRate)}: Android la convierte"
+        else -> "En Android ${Build.VERSION.RELEASE} el sistema elige la frecuencia final del DAC (la app solo puede pedirla desde Android 14)"
+    }
+
+private fun fmtRate(hz: Int): String =
+    if (hz % 1000 == 0) "${hz / 1000} kHz" else String.format(Locale.US, "%.1f kHz", hz / 1000f).replace('.', ',')
+
+private fun encodingLabel(encoding: Int): String =
+    when (encoding) {
+        C.ENCODING_PCM_FLOAT -> "32 bits float"
+        C.ENCODING_PCM_32BIT -> "32 bits"
+        C.ENCODING_PCM_24BIT -> "24 bits"
+        C.ENCODING_PCM_16BIT -> "16 bits"
+        C.ENCODING_PCM_8BIT -> "8 bits"
+        else -> "PCM"
+    }
+
+/** Cuánto sube o baja "Volumen parejo" la canción que suena (null = sin medir todavía). */
+@Composable
+private fun songGainDb(): Float? {
+    val effects = LocalContext.current.container.audioEffects
+    var gain by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(effects) {
+        while (true) {
+            val loudness = effects.currentTrackId?.let { effects.loudnessOf(it) }
+            gain = loudness?.takeIf { it.valid }?.let { normalizationGainDb(it) }
+            delay(1000)
+        }
+    }
+    return gain
 }
 
 /** Fila con ícono, título, explicación y un interruptor; se puede tocar toda la fila. */

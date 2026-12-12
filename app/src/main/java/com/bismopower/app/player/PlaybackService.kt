@@ -117,17 +117,21 @@ class PlaybackService : MediaSessionService() {
             },
         )
 
-        // "Alta precisión" se decide cuando se configura la salida de audio. Al cambiarla se
-        // reinicia la reproducción (misma canción, mismo punto) para que tome efecto enseguida.
+        // "Alta precisión" elige el camino del audio (BismoAudioSink) cuando la salida arranca de
+        // cero. Al cambiarla se reinicia la salida: misma canción y mismo punto (se guarda antes de
+        // parar y se vuelve a él), y si estaba sonando sigue sonando.
         serviceScope.launch {
             app.equalizer.state
                 .map { it.hiRes }
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
-                    if (player.playbackState != Player.STATE_IDLE) {
+                    if (player.playbackState != Player.STATE_IDLE && player.mediaItemCount > 0) {
+                        val index = player.currentMediaItemIndex
+                        val position = player.currentPosition
                         player.stop()
                         player.prepare()
+                        player.seekTo(index, position)
                     }
                 }
         }

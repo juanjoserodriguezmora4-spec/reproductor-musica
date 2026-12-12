@@ -25,6 +25,8 @@ Textos de la interfaz, comentarios y mensajes de commit en español.
 app/src/main/java/com/bismopower/app/
   BismoApp.kt              AppContainer (db, ajustes, biblioteca, reproductor, efectos)
   audio/AudioEffects.kt    Motor: cadena de AudioProcessor (EQ → limitador → analizador → salida) + RenderersFactory
+  audio/BismoAudioSink.kt  Salida de audio con dos caminos: clásico (16 bits) y alta precisión (float de punta a punta)
+  audio/UsbOutput.kt       DAC USB: OutputMonitor (conectado o no, qué acepta) y UsbMixer (Android 14+: pedir la frecuencia)
   audio/Dsp.kt             Las cuentas, sin Android: EqEngine, LookaheadLimiter, Dither
   audio/Spatial.kt         Sonido 3D: SpatialMode (modos) y SpatialEngine (ancho, cruce, rebotes, sala)
   audio/Loudness.kt        Medidor de sonoridad (LUFS, norma BS.1770) y cuánto subir/bajar cada canción
@@ -185,7 +187,8 @@ Reglas:
   - Acepta PCM 16 bits y float; calcula en Double con forma directa II transpuesta
   - Los ajustes llegan desde la UI con `AudioEffects.update()` (objeto inmutable + @Volatile);
     el hilo de audio recalcula coeficientes cuando cambia el objeto, la frecuencia o los canales
-  - Presets de fábrica; cualquier cambio a mano pasa a "Personalizado"
+  - Presets de fábrica (incluye "KZ EDX Pro (Hi-Res Vocal & Balance)", pedido por el usuario
+    para sus IEM: 0/+1/−1,5/−2/0/+2/+2,5/−2,5/−2,5/+1 dB; 31 Hz en 0); cualquier cambio a mano pasa a "Personalizado"
   - Pantalla (rediseño 0.3): visor oscuro tipo equipo de sonido con lectura de la banda
     elegida (cifras tabulares, `tnum`) y la curva con brillo; faders de consola con marcas
     cada 6 dB; editor de banda y tono con perillas (arrastrar arriba/abajo, doble toque =
@@ -341,23 +344,43 @@ Reglas:
 
 **Motor de audio: calidad**
 - Cadena propia (`EffectChain`, un `AudioProcessorChain` sin Sonic ni saltar silencios, que
-  solo aceptan 16 bits): `ParametricEq` (16 bits → float, preamp + EQ) → `PeakLimiter` →
-  `AnalyzerTap` → `OutputStage`. Con "Alta precisión" `OutputStage` queda inactivo y el
-  AudioTrack recibe float de 32 bits; apagada, pasa a 16 bits con dither triangular.
-  `setEnableFloatOutput` de ExoPlayer se deja en false a propósito: en true se salta los
-  procesadores con archivos de 24 bits. Límite conocido: el decodificador sigue entregando
-  16 bits (los FLAC de 24 bits se reducen antes del EQ); arreglarlo pide un AudioSink propio
-- Limitador con anticipación (`LookaheadLimiter`): mira 5 ms adelante, baja la ganancia con
-  un mínimo deslizante (5 ms + 30 ms de espera) suavizado, suelta en 160 ms, canales unidos,
-  techo 0,985. Reemplaza al `tanh` (con un tono 6 dB pasado: 0 % de distorsión contra 22 %).
-  No añade silencio: guarda los primeros 5 ms y los entrega al final del flujo (`getOutput`/
+  solo aceptan 16 bits), en este orden: `ParametricEq` (a float; volumen parejo + preamp como
+  UNA ganancia, luego el EQ) → `SpatialFx` (Sonido 3D) → `PeakLimiter` → `AnalyzerTap` →
+  `OutputStage` (con "Alta precisión" inactivo: sale float; apagada, 16 bits con dither triangular)
+- Dónde va la cadena (`BismoAudioSink`, lo crea `BismoRenderersFactory`): el `DefaultAudioSink`
+  de Media3 1.11 baja a 16 bits (`ToInt16PcmAudioProcessor`) todo lo de más resolución ANTES de
+  la cadena, y con `setEnableFloatOutput(true)` se SALTA la cadena con audio de alta resolución.
+  Por eso hay dos caminos, elegidos cuando la salida arranca de cero (`fresh`: tras flush/reset):
+  - Clásico ("Alta precisión" apagada): `DefaultAudioSink` con la cadena dentro, como siempre
+  - Alta precisión: `getFormatSupport` responde "directo" para float, así `MediaCodecAudioRenderer`
+    le pide float al decodificador (`KEY_PCM_ENCODING`). El `AudioProcessingPipeline` propio
+    (`front`: `TrimmingAudioProcessor` → `ToFloatPcmAudioProcessor` → la cadena) procesa y le
+    pasa float a un `DefaultAudioSink` con salida float y sin efectos (`direct`). El relleno del
+    códec se recorta en `front` (a `direct` le llega encoderDelay/Padding = 0). Entre canciones
+    sin cortes hace lo mismo que `DefaultAudioSink`: `configure` deja la configuración pendiente
+    en `front` (para que el recorte final use la del tramo viejo), y en el siguiente
+    `handleBuffer` termina el tramo (cola del limitador incluida) antes de activarla. La salida
+    que `direct` no acepta entera se le vuelve a pasar como el MISMO buffer (`pendingOut`; lo exige
+    `DefaultAudioSink`). Hora de cada trozo = la del último buffer que entró (error ≤ 1 ms)
+  - Si algo falla en el camino nuevo, apagar "Alta precisión" vuelve al clásico exacto
+  - Android 14+ con DAC USB y alta precisión: `UsbMixer.prefer` pide `setPreferredMixerAttributes`
+    (modo normal, no bit-perfect) a la frecuencia de la canción. En Android 13 o menos el sistema
+    decide la frecuencia del DAC; la app abre el AudioTrack a la de la canción, nada más
+  - `AudioEffects.output` (`OutputInfo`) dice qué sale (frecuencia, bits, camino); `OutputMonitor`
+    (`AudioDeviceCallback`) si hay DAC USB. Los muestra `OutputBadge` en la tarjeta "Calidad"
+- Limitador con anticipación (`LookaheadLimiter`): mira 1 ms adelante (= ataque: ningún pico
+  pasa), baja la ganancia con un mínimo deslizante (1 ms + 30 ms de espera) suavizado, suelta
+  con constante de 60 ms, canales unidos, techo −0,1 dBFS (0,98855). Medido con kotlinc: tonos de
+  40 Hz a 1 kHz pasados 6 dB y bajo + 3 kHz → 0 % de distorsión; sin la espera de 30 ms, 2,6 % a
+  40 Hz y 14 % de intermodulación (por eso la espera se queda). Reemplaza al `tanh` (22 %).
+  No añade silencio: guarda el primer 1 ms y lo entrega al final del flujo (`getOutput`/
   `isEnded` sobrescritos, como `TrimmingAudioProcessor`), así el gapless sigue sin hueco
 - Preamp automático (`EqSettings.autoPreamp`, `headroomDb`): resta el máximo de la curva
   (bandas + tono) para que nada se pase; la perilla de preamp suma encima (`effectivePreampDb`)
 - `EqSettings.encode()` añadió dos campos al final (auto, alta precisión); `decode` acepta
   el texto viejo de 8 campos
-- "Alta precisión" se decide al configurar el sink: `PlaybackService` hace `stop()` +
-  `prepare()` cuando cambia. El medidor del limitador (`AudioEffects.limiterReductionDb` /
+- "Alta precisión" se decide al configurar el sink: `PlaybackService` guarda canción y posición,
+  hace `stop()` + `prepare()` y vuelve a ese punto (`seekTo`) cuando cambia. El medidor del limitador (`AudioEffects.limiterReductionDb` /
   `limiterAt`) lo lee la tarjeta "Calidad" del ecualizador cada 90 ms
 - Probar el motor sin Android: `Dsp.kt` no depende de nada; se compila con kotlinc y se le
   pasan tonos (así se midió lo de arriba)
@@ -372,8 +395,11 @@ Reglas:
 - `LoudnessStore` es una caché en `filesDir/loudness.tsv` (id, LUFS, pico), a propósito fuera
   de Room: se puede recalcular y así no hay migración. Las canciones que no se pudieron leer
   no se guardan en el archivo (se reintentan al volver a abrir la app)
-- Ganancia: `normalizationGainDb` lleva cada canción a `TARGET_LUFS` (−10). Bajar siempre;
-  subir solo hasta 3 dB por encima de su pico con limitador (0 sin él). Canción sin medir = 0 dB
+- Ganancia: `normalizationGainDb` lleva cada canción a `TARGET_LUFS` (−16, EBU R128; lo pidió el
+  usuario, antes −10). Bajar siempre; subir solo hasta que su pico medido quede en −0,1 dBFS (así
+  una bajita no se satura). Se suma al preamp automático en una sola ganancia antes del EQ: el
+  preamp quita lo que suben las bandas y esto no pasa el pico. Canción sin medir = 0 dB. La
+  tarjeta "Calidad" muestra cuánto sube/baja la que suena
 - Cómo sabe el motor qué canción suena: `ParametricEq.onFlush(StreamMetadata)` recibe la línea
   de tiempo y el período del tramo que empieza (ExoPlayer reconfigura y vacía la cadena en cada
   canción) y saca el `mediaId`. Si no viene, usa `AudioEffects.currentTrackId` (lo pone el
@@ -437,7 +463,6 @@ Reglas:
 
 **Ideas para después**
 - Volumen parejo por álbum (que un álbum conserve sus diferencias) y elegir el nivel objetivo
-- AudioSink propio para decodificar en float (FLAC de 24 bits de punta a punta)
 - Reanudar la última cola al abrir (onPlaybackResumption) y que el widget pueda arrancarla
 - Motor nativo (C++/Oboe), onda real en el reproductor, presets propios del ecualizador
 

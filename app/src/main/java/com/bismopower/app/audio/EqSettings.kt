@@ -151,4 +151,7 @@ val EQ_PRESETS: List<Pair<String, FloatArray>> =
         "Más agudos" to floatArrayOf(0f, 0f, 0f, 0f, 0f, 1f, 3f, 5f, 6f, 7f),
         "Voz" to floatArrayOf(-3f, -2f, -1f, 1f, 3f, 4f, 4f, 3f, 1f, 0f),
         "Acústica" to floatArrayOf(4f, 3f, 2f, 1f, 2f, 2f, 3f, 3f, 2f, 1f),
+        // Para los KZ EDX Pro (sonido en V): calma el bajo medio y los agudos de 4–8 kHz y adelanta
+        // la voz. 31 Hz queda en 0 (la curva pedida empieza en 60 Hz; la banda de 62 Hz hace esa parte).
+        "KZ EDX Pro (Hi-Res Vocal & Balance)" to floatArrayOf(0f, 1f, -1.5f, -2f, 0f, 2f, 2.5f, -2.5f, -2.5f, 1f),
     )

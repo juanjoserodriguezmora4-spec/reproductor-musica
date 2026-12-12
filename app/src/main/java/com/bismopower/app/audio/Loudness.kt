@@ -26,22 +26,25 @@ data class Loudness(
 }
 
 /** A qué sonoridad se llevan todas las canciones. */
-const val TARGET_LUFS = -10f
+/** Nivel al que se lleva cada canción (EBU R128 / el que usan Apple Music y otros: −16 LUFS). */
+const val TARGET_LUFS = -16f
+
+/** Margen que se deja bajo el máximo al subir una canción bajita (el mismo techo del limitador). */
+private const val PEAK_MARGIN_DB = 0.1f
 
 /**
  * Cuántos dB hay que subir o bajar una canción para que suene igual de fuerte que las demás.
- * Bajar siempre se puede. Subir solo hasta donde lo permiten sus picos: como mucho 3 dB por
- * encima del tope si el limitador está encendido (él se encarga de esos picos), y nada por
- * encima si está apagado.
+ * Bajar siempre se puede. Subir solo hasta que su pico medido llegue a −0,1 dBFS: así una canción
+ * bajita nunca se satura al subirla (y el limitador casi no tiene que actuar).
+ *
+ * Esta ganancia y el preamp automático se suman en un solo volumen antes del ecualizador
+ * ([EqEngine]): el preamp quita lo que suben las bandas y esto no pasa el pico de la canción.
  */
-fun normalizationGainDb(
-    loudness: Loudness?,
-    limiter: Boolean,
-): Float {
+fun normalizationGainDb(loudness: Loudness?): Float {
     if (loudness == null || !loudness.valid) return 0f
-    val wanted = (TARGET_LUFS - loudness.lufs).coerceIn(-14f, 9f)
+    val wanted = (TARGET_LUFS - loudness.lufs).coerceIn(-20f, 12f)
     if (wanted <= 0f) return wanted
-    val room = -20f * log10(loudness.peak.coerceIn(0.05f, 1f)) + (if (limiter) 3f else 0f)
+    val room = -20f * log10(loudness.peak.coerceIn(0.01f, 1f)) - PEAK_MARGIN_DB
     return min(wanted, max(0f, room))
 }
 

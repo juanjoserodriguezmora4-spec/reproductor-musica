@@ -11,7 +11,7 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
-import androidx.media3.exoplayer.audio.DefaultAudioSink
+import kotlinx.coroutines.flow.MutableStateFlow
 import java.nio.ByteBuffer
 import kotlin.math.log10
 
@@ -25,6 +25,10 @@ import kotlin.math.log10
  *  3. [AnalyzerTap]: saca una copia para el visualizador (solo el reproductor principal).
  *  4. [OutputStage]: con "alta precisión" no hace nada y el audio llega a Android en float;
  *     sin ella lo pasa a 16 bits con dither.
+ *
+ * Dónde va la cadena depende de "Alta precisión" (ver [BismoAudioSink]): apagada, dentro del
+ * AudioSink de ExoPlayer (que baja a 16 bits lo que llega con más resolución); encendida, delante
+ * de él, recibiendo float del decodificador.
  *
  * "Volumen parejo": [ParametricEq] sabe qué canción viene en cada tramo de audio (ExoPlayer se lo
  * dice al empezar el tramo) y le pide a [loudnessOf] lo fuerte que suena para ajustar el volumen.
@@ -46,6 +50,9 @@ class AudioEffects {
 
     /** La canción que suena, por si ExoPlayer no dice cuál viene en un tramo de audio. La pone el servicio. */
     @Volatile var currentTrackId: Long? = null
+
+    /** Lo que la app le manda a Android ahora (frecuencia, bits, camino). Lo pone [BismoAudioSink]. */
+    val output = MutableStateFlow<OutputInfo?>(null)
 
     /** Cuántos dB está bajando el limitador ahora mismo (0 = no hace nada). */
     @Volatile var limiterReductionDb = 0f
@@ -85,7 +92,7 @@ class AudioEffects {
  * ExoPlayer (la app no cambia la velocidad y esos solo aceptan 16 bits).
  */
 @UnstableApi
-private class EffectChain(
+internal class EffectChain(
     private val processors: Array<AudioProcessor>,
 ) : AudioProcessorChain {
     override fun getAudioProcessors(): Array<AudioProcessor> = processors
@@ -336,12 +343,6 @@ class BismoRenderersFactory(
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink =
-        DefaultAudioSink
-            .Builder(context)
-            // La salida float la decide nuestra cadena (OutputStage). La opción de ExoPlayer se deja
-            // apagada a propósito: encendida, se salta los procesadores (y el ecualizador) con
-            // archivos de alta resolución.
-            .setEnableFloatOutput(false)
-            .setAudioProcessorChain(effects.newChain(analyze))
-            .build()
+        // Dos caminos (clásico de 16 bits y alta precisión en float): ver BismoAudioSink.
+        BismoAudioSink(context, effects, analyze)
 }

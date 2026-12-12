@@ -7,6 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.bismopower.app.audio.AudioEffects
+import com.bismopower.app.audio.OutputMonitor
 import com.bismopower.app.data.EqRepository
 import com.bismopower.app.data.SettingsRepository
 import com.bismopower.app.data.db.BismoDatabase
@@ -64,6 +65,9 @@ class AppContainer(
 
     /** Temporizador para dormir. */
     val sleepTimer = SleepTimer(appScope, player)
+
+    /** Si hay un DAC USB conectado (para el aviso de la tarjeta "Calidad"). */
+    val outputs = OutputMonitor(app)
 
     /** Cadena de efectos de audio que usa ExoPlayer (el ecualizador vive aquí). */
     val audioEffects = AudioEffects()
