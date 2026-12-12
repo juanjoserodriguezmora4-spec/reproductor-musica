@@ -983,7 +983,11 @@ private fun OutputBadge() {
             )
             Text(
                 if (now.hiResPath) {
-                    "Decodificado en ${encodingLabel(now.decodedEncoding)} y procesado en float: nada pasa por 16 bits"
+                    when (now.decodedEncoding) {
+                        C.ENCODING_PCM_16BIT ->
+                            "El archivo llega en 16 bits (así viene, normal en MP3 y AAC) y todo se procesa en float: no se pierde nada"
+                        else -> "Llega en ${encodingLabel(now.decodedEncoding)} y se procesa en float: nada se recorta a 16 bits"
+                    }
                 } else {
                     "Camino clásico: se procesa en 16 bits"
                 },
