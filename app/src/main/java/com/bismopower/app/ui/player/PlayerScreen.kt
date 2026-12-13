@@ -287,6 +287,8 @@ fun PlayerScreen(
                     onViz = { setView(if (view == "VIZ") "COVER" else "VIZ") },
                     onLyrics = { setView(if (view == "LYRICS") "COVER" else "LYRICS") },
                     onQueue = { queueOpen = true },
+                    // El mismo menú ⋯ del diseño Portada (ahí está "Diseño del reproductor" para volver).
+                    onMenu = { track?.let { sheets.open(Sheet.PlayerMenu(it)) } },
                 )
 
                 if (s.currentId == null) {
@@ -518,6 +520,7 @@ private fun TopBar(
     onViz: () -> Unit,
     onLyrics: () -> Unit,
     onQueue: () -> Unit,
+    onMenu: () -> Unit,
 ) {
     val ink = LocalPlayerInk.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -539,6 +542,8 @@ private fun TopBar(
         RoundIcon(BI.Lyrics, if (lyricsOn) "Ver la carátula" else "Ver la letra", if (lyricsOn) accent else ink.text, onLyrics)
         Spacer(Modifier.width(8.dp))
         RoundIcon(BI.Queue, "Abrir la cola", ink.text, onQueue)
+        Spacer(Modifier.width(8.dp))
+        RoundIcon(BI.More, "Más opciones (diseño del reproductor y más)", ink.text, onMenu)
     }
 }
 

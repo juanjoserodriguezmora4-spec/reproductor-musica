@@ -116,7 +116,8 @@ bits. SIN barra de volumen (el usuario la pidió quitar). La letra y el visualiz
 de la carátula. Sin carátula animada: los "meseros que caminan" de ReChord son videos de Apple
 Music/Spotify sacados con sus APIs privadas; el usuario vio una prueba 3D con IA (MiDaS) y decidió
 no hacer animación.
-`Sheet.PlayerMenu`: diseño, favorita, añadir a lista, letra, buscar/quitar letra de internet,
+`Sheet.PlayerMenu` (botón ⋯ en los dos diseños; en Clásico está al final de la barra de arriba, así se
+puede volver a Portada): diseño, favorita, añadir a lista, letra, buscar/quitar letra de internet,
 desfase de la letra (`Sheet.LyricsOffset`), cambiar carátula / volver a la original, temporizador,
 abrir álbum / artista / carpeta (pone `libraryTarget`: `BismoRoot` va a la Biblioteca y cierra el
 reproductor, `LibraryScreen` abre el detalle), información de la canción (`Sheet.TrackInfo`),
