@@ -95,8 +95,10 @@ class LibraryRepository(
                     } else {
                         all
                     }
+                // Las quitadas a mano de la biblioteca no vuelven (el archivo sigue en el teléfono).
+                val visible = if (s.hiddenTracks.isEmpty()) inFolders else inFolders.filter { it.id.toString() !in s.hiddenTracks }
                 // Con "Ocultar canciones repetidas" solo queda una copia de cada canción.
-                val found = if (s.hideDuplicates) withoutDuplicates(inFolders, sizes) else inFolders
+                val found = if (s.hideDuplicates) withoutDuplicates(visible, sizes) else visible
                 dao.replaceAll(found)
                 found.size
             } finally {
@@ -153,6 +155,22 @@ class LibraryRepository(
 
     /** Id inventado (negativo, para no chocar con los de Android) para un álbum nuevo: siempre el mismo para el mismo nombre. */
     private fun customAlbumId(name: String): Long = -(fold(name).hashCode().toLong() and 0x7FFFFFFFL) - 1
+
+    /**
+     * Quita canciones de la biblioteca sin borrarlas del teléfono ni de las listas: dejan de
+     * aparecer (también en las listas, que se cruzan con la biblioteca) hasta que en Ajustes se
+     * pida mostrarlas otra vez.
+     */
+    suspend fun hide(ids: Collection<Long>) {
+        settings.hideTracks(ids)
+        ids.distinct().chunked(500).forEach { dao.deleteIds(it) }
+    }
+
+    /** Vuelve a mostrar las canciones quitadas de la biblioteca. */
+    suspend fun unhideAll() {
+        settings.unhideAll()
+        scan()
+    }
 
     /** Quita de la app canciones que ya no existen (borradas): biblioteca, listas, favoritas y conteos. */
     suspend fun forget(ids: Collection<Long>) {

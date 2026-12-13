@@ -45,6 +45,8 @@ enum class SongSort(
     ALBUM("ALBUM", "Álbum", BI.Disc),
     DATE("DATE", "Agregadas hace poco", BI.History),
     DURATION("DURATION", "Duración", BI.Timer),
+    /** Mayor frecuencia primero, luego más bits y más kbps (los Hi-Res arriba). */
+    RATE("RATE", "Frecuencia y bits", BI.Wave),
     SHUFFLE("SHUFFLE", "Aleatorio", BI.Shuffle),
     ;
 
@@ -77,6 +79,13 @@ fun List<TrackEntity>.sortedFor(
             )
         SongSort.DATE -> sortedByDescending { it.dateAdded }
         SongSort.DURATION -> sortedByDescending { it.durationMs }
+        SongSort.RATE ->
+            sortedWith(
+                compareByDescending<TrackEntity> { it.sampleRate }
+                    .thenByDescending { it.bits }
+                    .thenByDescending { it.bitrate }
+                    .thenBy(spanish) { it.title },
+            )
         SongSort.SHUFFLE -> sortedBy { it.id }.shuffled(Random(seed))
     }
 

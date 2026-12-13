@@ -1,5 +1,7 @@
 package com.bismopower.app.ui.playlists
 
+import com.bismopower.app.library.AudioQuality
+import com.bismopower.app.library.AudioFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -98,6 +100,11 @@ private sealed interface ListView {
         override val title = "Escuchadas hace poco"
     }
 
+    /** Canciones Hi-Res (sin pérdida y más de 16 bits o más de 48 kHz), de mayor a menor calidad. */
+    data object HiRes : ListView {
+        override val title = "Hi-Res"
+    }
+
     data class User(
         val id: Long,
         override val title: String,
@@ -134,6 +141,7 @@ private fun Overview(onOpen: (ListView) -> Unit) {
     val favs by app.playlists.favoriteIds.collectAsState(initial = emptySet())
     val most by app.playlists.mostPlayed.collectAsState(initial = emptyList())
     val recent by app.playlists.recentlyPlayed.collectAsState(initial = emptyList())
+    val hiRes by remember { app.library.tracks.map { hiResOf(it) } }.collectAsState(initial = emptyList())
     val mine = lists ?: emptyList()
 
     LazyColumn(
@@ -161,6 +169,19 @@ private fun Overview(onOpen: (ListView) -> Unit) {
                 SmartCard(BI.HeartFill, "Favoritas", favs.size, Modifier.weight(1f)) { onOpen(ListView.Favorites) }
                 SmartCard(BI.TrendUp, "Más escuchadas", most.size, Modifier.weight(1f)) { onOpen(ListView.MostPlayed) }
                 SmartCard(BI.History, "Recientes", recent.size, Modifier.weight(1f)) { onOpen(ListView.Recent) }
+            }
+        }
+        item(key = "smart2") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SmartCard(BI.Wave, "Hi-Res", hiRes.size, Modifier.weight(1f)) { onOpen(ListView.HiRes) }
+                // Dos huecos del mismo ancho que las tarjetas de arriba.
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
             }
         }
         item(key = "mine-title") {
@@ -284,6 +305,7 @@ private fun ListDetail(
                 ListView.Favorites -> app.playlists.favorites.map { l -> l.map { Entry(it) } }
                 ListView.MostPlayed -> app.playlists.mostPlayed.map { l -> l.map { Entry(it.track, it.plays) } }
                 ListView.Recent -> app.playlists.recentlyPlayed.map { l -> l.map { Entry(it.track, it.plays) } }
+                ListView.HiRes -> app.library.tracks.map { l -> hiResOf(l).map { Entry(it) } }
                 is ListView.User -> app.playlists.tracks(view.id).map { l -> l.map { Entry(it) } }
             }
         }
@@ -339,6 +361,7 @@ private fun ListDetail(
                                     ListView.Favorites -> BI.HeartFill
                                     ListView.MostPlayed -> BI.TrendUp
                                     ListView.Recent -> BI.History
+                                    ListView.HiRes -> BI.Wave
                                     is ListView.User -> BI.ListMusic
                                 },
                         )
@@ -367,12 +390,16 @@ private fun ListDetail(
                             ListView.Favorites -> BI.Heart
                             ListView.MostPlayed -> BI.TrendUp
                             ListView.Recent -> BI.History
+                            ListView.HiRes -> BI.Wave
                             is ListView.User -> BI.ListMusic
                         },
                         "Aquí no hay nada todavía",
                         when (view) {
                             ListView.Favorites -> "Toca el corazón en el reproductor o en el menú ⋯ de una canción."
                             ListView.MostPlayed, ListView.Recent -> "Escucha música y aquí aparece. Una canción cuenta después de 30 segundos."
+                            ListView.HiRes ->
+                                "Aquí salen solas las canciones sin pérdida de más de 16 bits o más de 48 kHz " +
+                                    "(por ejemplo FLAC de 24 bits / 96 kHz). Las descargas de YouTube no lo son."
                             is ListView.User -> "Añade canciones desde el menú ⋯ de cada canción o desde el reproductor."
                         },
                         Modifier.padding(top = 16.dp),
@@ -446,3 +473,9 @@ private fun ListDetail(
         }
     }
 }
+
+/** Las canciones Hi-Res de la biblioteca, de mayor a menor frecuencia y bits. */
+private fun hiResOf(tracks: List<TrackEntity>): List<TrackEntity> =
+    tracks
+        .filter { AudioFormat.quality(it.format, it.bitrate, it.bits, it.sampleRate) == AudioQuality.HIRES }
+        .sortedWith(compareByDescending<TrackEntity> { it.sampleRate }.thenByDescending { it.bits })

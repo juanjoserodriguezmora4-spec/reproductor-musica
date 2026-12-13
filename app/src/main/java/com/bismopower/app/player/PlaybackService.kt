@@ -89,8 +89,15 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch { app.settings.flow.collect { crossfadeMs = it.crossfadeSec * 1000L } }
 
         // Volumen parejo: el motor necesita saber qué canción suena, y las que vienen se miden antes.
+        var lyricsFor: Long? = null
         val announce = {
-            app.audioEffects.currentTrackId = player.currentMediaItem?.mediaId?.toLongOrNull()
+            val current = player.currentMediaItem?.mediaId?.toLongOrNull()
+            app.audioEffects.currentTrackId = current
+            // Letras de internet: si la que suena no tiene letra, se busca en LRCLIB (una vez).
+            if (current != null && current != lyricsFor) {
+                lyricsFor = current
+                app.appScope.launch { app.lyrics.autoFetch(current) }
+            }
             val upcoming = ArrayList<Long>()
             var index = player.currentMediaItemIndex
             repeat(4) {

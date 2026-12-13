@@ -37,6 +37,10 @@ data class AppSettings(
     val playerView: String = "COVER",
     /** Diseño del reproductor: PORTADA (carátula completa arriba) o CLASSIC (carátula al centro). */
     val playerStyle: String = "PORTADA",
+    /** Buscar solas en LRCLIB las letras que falten (lo único que sale del teléfono es título, artista, álbum y duración). */
+    val onlineLyrics: Boolean = true,
+    /** Canciones quitadas de la biblioteca (menú ⋯ → "Quitar de la biblioteca"); el archivo sigue en el teléfono. */
+    val hiddenTracks: Set<String> = emptySet(),
     val vizStyle: String = "HALO",
     val vizPalette: String = "ARTWORK",
     /** Paleta "Mi color": tono de 0 a 360 e intensidad de 0 (blanco) a 1 (color puro). */
@@ -84,6 +88,8 @@ class SettingsRepository(
         val SHUFFLE_SEED = longPreferencesKey("shuffle_seed")
         val PLAYER_VIEW = stringPreferencesKey("player_view")
         val PLAYER_STYLE = stringPreferencesKey("player_style")
+        val ONLINE_LYRICS = booleanPreferencesKey("online_lyrics")
+        val HIDDEN_TRACKS = stringSetPreferencesKey("hidden_tracks")
         val VIZ_STYLE = stringPreferencesKey("viz_style")
         val VIZ_PALETTE = stringPreferencesKey("viz_palette")
         val VIZ_CUSTOM_HUE = floatPreferencesKey("viz_custom_hue")
@@ -116,6 +122,8 @@ class SettingsRepository(
                 shuffleSeed = p[SHUFFLE_SEED] ?: d.shuffleSeed,
                 playerView = p[PLAYER_VIEW] ?: d.playerView,
                 playerStyle = p[PLAYER_STYLE] ?: d.playerStyle,
+                onlineLyrics = p[ONLINE_LYRICS] ?: d.onlineLyrics,
+                hiddenTracks = p[HIDDEN_TRACKS] ?: d.hiddenTracks,
                 vizStyle = p[VIZ_STYLE] ?: d.vizStyle,
                 vizPalette = p[VIZ_PALETTE] ?: d.vizPalette,
                 vizCustomHue = p[VIZ_CUSTOM_HUE] ?: d.vizCustomHue,
@@ -172,6 +180,14 @@ class SettingsRepository(
             it[VIZ_CUSTOM_SAT] = sat
             it[VIZ_PALETTE] = "CUSTOM"
         }
+    }
+
+    suspend fun hideTracks(ids: Collection<Long>) {
+        context.dataStore.edit { it[HIDDEN_TRACKS] = (it[HIDDEN_TRACKS] ?: emptySet()) + ids.map { id -> id.toString() } }
+    }
+
+    suspend fun unhideAll() {
+        context.dataStore.edit { it.remove(HIDDEN_TRACKS) }
     }
 
     suspend fun <T> set(

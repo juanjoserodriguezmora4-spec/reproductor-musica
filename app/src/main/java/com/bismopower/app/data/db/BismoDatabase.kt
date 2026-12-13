@@ -137,6 +137,9 @@ interface TrackDao {
     @Query("SELECT id FROM tracks")
     suspend fun allIds(): List<Long>
 
+    @Query("SELECT * FROM tracks WHERE id = :id")
+    suspend fun byId(id: Long): TrackEntity?
+
     /** Cambia el álbum de estas canciones en la biblioteca guardada (al instante, sin escanear). */
     @Query("UPDATE tracks SET album = :album, albumId = :albumId WHERE id IN (:ids)")
     suspend fun setAlbum(

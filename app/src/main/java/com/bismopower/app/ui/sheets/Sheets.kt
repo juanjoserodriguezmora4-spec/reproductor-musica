@@ -3,6 +3,11 @@ package com.bismopower.app.ui.sheets
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import com.bismopower.app.library.Lrclib
+import com.bismopower.app.library.CustomCovers
+import androidx.compose.runtime.produceState
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
@@ -176,6 +181,12 @@ sealed interface Sheet {
         val track: TrackEntity,
     ) : Sheet
 
+    /** Correr la letra de una canción para que coincida con lo que se canta. */
+    data class LyricsOffset(
+        val trackId: Long,
+        val title: String,
+    ) : Sheet
+
     /** Datos de una canción: etiquetas, formato, calidad y dónde está guardada. */
     data class TrackInfo(
         val track: TrackEntity,
@@ -273,6 +284,7 @@ fun SheetHost(controller: SheetController) {
                             is Sheet.Lyrics -> LyricsSheet(sheet, controller)
                             is Sheet.PlayerMenu -> PlayerMenuSheet(sheet, controller)
                             is Sheet.TrackInfo -> TrackInfoSheet(sheet)
+                            is Sheet.LyricsOffset -> LyricsOffsetSheet(sheet)
                             null -> Unit
                         }
                     }
@@ -326,6 +338,8 @@ private fun ColumnScope.TrackMenu(
     }
     SheetRow(BI.Lyrics, "Añadir o editar la letra") { controller.open(Sheet.Lyrics(t.id, t.title, t.artist)) }
     SheetRow(BI.Disc, "Mover a otro álbum") { controller.open(Sheet.MoveToAlbum(listOf(t))) }
+    CoverRows(t, controller)
+    HideRow(t, controller)
     val deleter = LocalDeleter.current
     SheetRow(BI.Trash, "Borrar del teléfono", danger = true) {
         controller.close()
@@ -370,6 +384,9 @@ private fun ColumnScope.PlayerMenuSheet(
     }
     SheetRow(BI.PlaylistAdd, "Añadir a una lista") { controller.open(Sheet.AddToPlaylist(listOf(t.id))) }
     SheetRow(BI.Lyrics, "Añadir o editar la letra") { controller.open(Sheet.Lyrics(t.id, t.title, t.artist)) }
+    LyricsOnlineRows(t, controller)
+    SheetRow(BI.Sliders, "Desfase de la letra") { controller.open(Sheet.LyricsOffset(t.id, t.title)) }
+    CoverRows(t, controller)
     SheetRow(BI.Timer, "Temporizador") { controller.open(Sheet.SleepTimer) }
     SheetRow(BI.Disc, "Abrir álbum: ${t.album}") {
         app.libraryTarget.value = LibraryTarget.Album(t.albumId, t.album, t.artist)
@@ -384,10 +401,151 @@ private fun ColumnScope.PlayerMenuSheet(
         controller.close()
     }
     SheetRow(BI.Info, "Información de la canción") { controller.open(Sheet.TrackInfo(t)) }
+    HideRow(t, controller)
     val deleter = LocalDeleter.current
     SheetRow(BI.Trash, "Borrar del teléfono", danger = true) {
         controller.close()
         deleter.request(listOf(t))
+    }
+}
+
+/** "Buscar la letra en internet" o, si la que hay vino de LRCLIB y no es la correcta, "Quitar". */
+@Composable
+private fun LyricsOnlineRows(
+    t: TrackEntity,
+    controller: SheetController,
+) {
+    val context = LocalContext.current
+    val app = context.container
+    val changes by app.lyrics.changes.collectAsState()
+    val lyrics by produceState<com.bismopower.app.library.Lyrics?>(null, t.id, changes) { value = app.lyrics.forTrack(t.id) }
+    val l = lyrics
+    if (l?.source == LyricsRepository.ONLINE) {
+        SheetRow(BI.Close, "Quitar la letra de internet (si no es la de esta canción)") {
+            app.appScope.launch { app.lyrics.removeOnline(t.id) }
+            controller.close()
+        }
+    } else if (l == null) {
+        SheetRow(BI.Search, "Buscar la letra en internet (LRCLIB)") {
+            controller.close()
+            app.appScope.launch {
+                val msg =
+                    when (app.lyrics.fetchOnline(t.id, force = true)) {
+                        is Lrclib.Result.Found -> "Letra encontrada"
+                        Lrclib.Result.Instrumental -> "LRCLIB dice que es instrumental"
+                        Lrclib.Result.NotFound -> "LRCLIB no tiene la letra de esta canción"
+                        Lrclib.Result.Failed -> "No se pudo conectar. Revisa el internet"
+                        null -> null
+                    }
+                if (msg != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { context.toast(msg) }
+            }
+        }
+    }
+}
+
+/** "Cambiar carátula" (elegir una imagen del teléfono) y "Quitar carátula propia". */
+@Composable
+private fun CoverRows(
+    t: TrackEntity,
+    controller: SheetController,
+) {
+    val context = LocalContext.current
+    val app = context.container
+    val scope = rememberCoroutineScope()
+    val covers by CustomCovers.changes.collectAsState()
+    val hasCustom = remember(covers, t.id) { CustomCovers.has(t.id) }
+    // La hoja no se cierra hasta que vuelve la imagen: si se cerrara, se perdería la respuesta.
+    val picker =
+        rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val ok = CustomCovers.set(context, t.id, uri)
+                    context.toast(if (ok) "Carátula cambiada" else "No se pudo leer esa imagen")
+                    controller.close()
+                }
+            }
+        }
+    SheetRow(BI.Edit, "Cambiar carátula") { picker.launch("image/*") }
+    if (hasCustom) {
+        SheetRow(BI.Retry, "Volver a la carátula original") {
+            app.appScope.launch { CustomCovers.remove(context, t.id) }
+            controller.close()
+        }
+    }
+}
+
+/** Quitar de la biblioteca sin borrar el archivo (se puede deshacer en Ajustes). */
+@Composable
+private fun HideRow(
+    t: TrackEntity,
+    controller: SheetController,
+) {
+    val context = LocalContext.current
+    val app = context.container
+    SheetRow(BI.Close, "Quitar de la biblioteca (sin borrarla)") {
+        app.appScope.launch { app.library.hide(listOf(t.id)) }
+        context.toast("Quitada de la biblioteca. En Ajustes puedes mostrarla otra vez")
+        controller.close()
+    }
+}
+
+/**
+ * Desfase de la letra: si la letra va adelantada, se le suma; si va atrasada, se le resta.
+ * Se guarda por canción y se aplica al momento (la letra completa y la línea del reproductor).
+ */
+@Composable
+private fun ColumnScope.LyricsOffsetSheet(sheet: Sheet.LyricsOffset) {
+    val c = LocalBismo.current
+    val app = LocalContext.current.container
+    val changes by app.lyrics.changes.collectAsState()
+    val offset = remember(changes, sheet.trackId) { app.lyrics.offsetOf(sheet.trackId) }
+    fun set(ms: Long) {
+        app.appScope.launch { app.lyrics.setOffset(sheet.trackId, ms.coerceIn(-30_000L, 30_000L)) }
+    }
+    SheetTitle("Desfase de la letra")
+    Text(
+        "Si la letra sale antes de que se cante, súmale. Si sale tarde, réstale. Se guarda solo para «${sheet.title}».",
+        style = T.small,
+        color = c.muted,
+        modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 14.dp),
+    )
+    Text(
+        when {
+            offset == 0L -> "Sin desfase"
+            else -> (if (offset > 0) "+" else "−") + String.format(java.util.Locale.US, "%.1f s", kotlin.math.abs(offset) / 1000f).replace('.', ',')
+        },
+        style = T.big.copy(fontSize = 28.sp),
+        color = c.text,
+        modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 14.dp),
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(-500L to "−0,5 s", -100L to "−0,1 s", 100L to "+0,1 s", 500L to "+0,5 s").forEach { (step, label) ->
+            Box(
+                Modifier
+                    .weight(1f)
+                    .clip(Corners.button)
+                    .background(c.accent.copy(alpha = 0.14f))
+                    .clickable { set(offset + step) }
+                    .padding(vertical = 13.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, style = T.label, color = c.accent)
+            }
+        }
+    }
+    if (offset != 0L) {
+        Text(
+            "Volver a 0",
+            style = T.label,
+            color = c.accent,
+            modifier =
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(top = 10.dp)
+                    .clip(Corners.button)
+                    .clickable { set(0L) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+        )
     }
 }
 

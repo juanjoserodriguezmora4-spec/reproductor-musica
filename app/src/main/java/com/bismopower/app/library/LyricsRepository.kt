@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.LruCache
 import com.bismopower.app.data.SettingsRepository
+import com.bismopower.app.data.db.TrackDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,15 +29,27 @@ import java.nio.ByteBuffer
  *    funciona en teléfonos más viejos; para los nuevos está el punto 2.
  * 2. Un .lrc con ese nombre dentro de la "carpeta de letras" elegida en Ajustes (o sus subcarpetas).
  * 3. La letra guardada dentro del propio archivo de audio (ver [TagLyrics]).
+ * 4. La que se bajó de internet (LRCLIB, ver [Lrclib]); se guarda en `filesDir/lyrics_online/`.
+ *
+ * Si no hay ninguna y "Letras de internet" está encendido, [autoFetch] (lo llama el servicio al
+ * cambiar de canción) la busca en LRCLIB una sola vez. Lo que no se encontró no se vuelve a pedir
+ * en 7 días (archivo `<id>.none`), salvo que el usuario toque "Buscar en internet".
+ *
+ * También guarda el desfase de la letra de cada canción ([offsetOf], [setOffset]).
  */
 class LyricsRepository(
     private val context: Context,
     private val settings: SettingsRepository,
+    private val tracks: TrackDao,
 ) {
     private val cache = LruCache<Long, Lyrics>(40)
     private val missing = HashSet<Long>()
     private val mutex = Mutex()
     private val pastedDir = File(context.filesDir, "lyrics")
+    private val onlineDir = File(context.filesDir, "lyrics_online")
+    private val offsetFile = File(context.filesDir, "lyrics_offsets.tsv")
+    private val fetching = HashSet<Long>()
+    private var offsets: MutableMap<Long, Long>? = null
 
     private val _changes = MutableStateFlow(0)
 
@@ -142,9 +155,109 @@ class LyricsRepository(
         }
 
         // 3. Dentro del archivo de audio.
-        val (head, tail) = readEnds(audio) ?: return null
-        val embedded = TagLyrics.find(head, tail) ?: return null
-        return LrcParser.parse(embedded, "incluida en la canción")
+        readEnds(audio)?.let { (head, tail) ->
+            TagLyrics.find(head, tail)?.let { embedded -> LrcParser.parse(embedded, "incluida en la canción")?.let { return it } }
+        }
+
+        // 4. Bajada de internet.
+        return online(trackId)
+    }
+
+    private fun onlineFile(trackId: Long) = File(onlineDir, "$trackId.lrc")
+
+    private fun instrumentalFile(trackId: Long) = File(onlineDir, "$trackId.instrumental")
+
+    private fun noneFile(trackId: Long) = File(onlineDir, "$trackId.none")
+
+    private fun online(trackId: Long): Lyrics? {
+        if (instrumentalFile(trackId).exists()) return Lyrics(listOf(LyricLine(0, "Instrumental")), synced = false, source = ONLINE)
+        val text = runCatching { onlineFile(trackId).takeIf { it.exists() }?.readText() }.getOrNull() ?: return null
+        return LrcParser.parse(text, ONLINE)
+    }
+
+    /**
+     * La busca en LRCLIB si la canción no tiene letra. Sin [force] respeta el ajuste "Letras de
+     * internet" y no repite búsquedas fallidas de los últimos 7 días. Devuelve lo que pasó.
+     */
+    suspend fun fetchOnline(
+        trackId: Long,
+        force: Boolean = false,
+    ): Lrclib.Result? =
+        withContext(Dispatchers.IO) {
+            if (!force && !settings.current().onlineLyrics) return@withContext null
+            if (!force && forTrack(trackId) != null) return@withContext null
+            val none = noneFile(trackId)
+            if (!force && none.exists() && System.currentTimeMillis() - none.lastModified() < RETRY_MS) return@withContext null
+            synchronized(fetching) { if (!fetching.add(trackId)) return@withContext null }
+            try {
+                val t = tracks.byId(trackId) ?: return@withContext null
+                val result = Lrclib.find(t.title, t.artist, t.album, (t.durationMs / 1000).toInt())
+                onlineDir.mkdirs()
+                when (result) {
+                    is Lrclib.Result.Found -> {
+                        runCatching { onlineFile(trackId).writeText(result.text) }
+                        none.delete()
+                    }
+                    Lrclib.Result.Instrumental -> {
+                        runCatching { instrumentalFile(trackId).writeText("") }
+                        none.delete()
+                    }
+                    Lrclib.Result.NotFound -> runCatching { none.writeText("") }
+                    Lrclib.Result.Failed -> Unit
+                }
+                if (result is Lrclib.Result.Found || result == Lrclib.Result.Instrumental) forget(trackId)
+                result
+            } finally {
+                synchronized(fetching) { fetching -= trackId }
+            }
+        }
+
+    /** La llama el servicio al cambiar de canción: busca en internet solo si hace falta. */
+    suspend fun autoFetch(trackId: Long) {
+        runCatching { fetchOnline(trackId) }
+    }
+
+    /** Borra la letra bajada de internet (por si vino la de otra canción). */
+    suspend fun removeOnline(trackId: Long) =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                onlineFile(trackId).delete()
+                instrumentalFile(trackId).delete()
+                onlineDir.mkdirs()
+                // Que no la vuelva a bajar sola: si se quiere, "Buscar en internet".
+                noneFile(trackId).writeText("")
+            }
+            forget(trackId)
+        }
+
+    // ---------------------------------------------------------------- desfase
+
+    private fun loadOffsets(): MutableMap<Long, Long> =
+        offsets ?: HashMap<Long, Long>().also { map ->
+            runCatching {
+                offsetFile.takeIf { it.exists() }?.readLines()?.forEach { line ->
+                    val parts = line.split('\t')
+                    val id = parts.getOrNull(0)?.toLongOrNull()
+                    val ms = parts.getOrNull(1)?.toLongOrNull()
+                    if (id != null && ms != null) map[id] = ms
+                }
+            }
+            offsets = map
+        }
+
+    /** Cuánto se corre la letra de esta canción, en ms (+ = la letra sale después). */
+    fun offsetOf(trackId: Long): Long = synchronized(offsetFile) { loadOffsets()[trackId] ?: 0L }
+
+    suspend fun setOffset(
+        trackId: Long,
+        ms: Long,
+    ) = withContext(Dispatchers.IO) {
+        synchronized(offsetFile) {
+            val map = loadOffsets()
+            if (ms == 0L) map.remove(trackId) else map[trackId] = ms
+            runCatching { offsetFile.writeText(map.entries.joinToString("\n") { "${it.key}\t${it.value}" }) }
+        }
+        _changes.value++
     }
 
     /** El principio (512 KB) y el final (2 MB) del archivo: ahí están las etiquetas. */
@@ -214,6 +327,10 @@ class LyricsRepository(
     companion object {
         /** El [Lyrics.source] de las letras pegadas a mano. */
         const val PASTED = "pegada a mano"
+
+        /** El [Lyrics.source] de las letras bajadas de LRCLIB. */
+        const val ONLINE = "LRCLIB"
+        private const val RETRY_MS = 7L * 24 * 60 * 60 * 1000
         private const val HEAD_BYTES = 512 * 1024
         private const val TAIL_BYTES = 2 * 1024 * 1024
         private const val MAX_DEPTH = 4

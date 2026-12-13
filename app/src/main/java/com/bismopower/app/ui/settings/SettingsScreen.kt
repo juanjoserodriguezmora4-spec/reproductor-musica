@@ -217,6 +217,13 @@ fun SettingsScreen(
                         Icon(BI.Chevron, null, tint = c.muted, modifier = Modifier.size(18.dp).padding(end = 2.dp))
                     }
                 }
+                Divider()
+                ToggleRow(
+                    BI.Search,
+                    "Letras de internet (LRCLIB)",
+                    "Si una canción no tiene letra, la busca sola en lrclib.net. Solo se envía el título, el artista, el álbum y la duración.",
+                    checked = s.onlineLyrics,
+                ) { on -> scope.launch { app.settings.set(SettingsRepository.ONLINE_LYRICS, on) } }
             }
         }
 
@@ -278,6 +285,27 @@ fun SettingsScreen(
                     scope.launch {
                         app.settings.set(SettingsRepository.HIDE_DUPLICATES, on)
                         lastResult = app.library.scan()
+                    }
+                }
+                if (s.hiddenTracks.isNotEmpty()) {
+                    Divider()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { scope.launch { app.library.unhideAll() } }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(BI.Retry, null, tint = c.muted, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Mostrar las canciones quitadas", style = T.body, color = c.text)
+                            Text(
+                                plural(s.hiddenTracks.size, "canción quitada", "canciones quitadas") + " de la biblioteca (siguen en el teléfono)",
+                                style = T.tiny,
+                                color = c.muted,
+                            )
+                        }
                     }
                 }
                 Divider()

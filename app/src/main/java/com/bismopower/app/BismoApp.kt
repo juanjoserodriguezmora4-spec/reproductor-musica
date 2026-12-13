@@ -19,6 +19,7 @@ import com.bismopower.app.library.LoudnessStore
 import com.bismopower.app.library.LyricsRepository
 import com.bismopower.app.library.PlaylistRepository
 import com.bismopower.app.library.TrackArtFetcher
+import com.bismopower.app.library.CustomCovers
 import com.bismopower.app.player.PlayerConnection
 import com.bismopower.app.player.SleepTimer
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +55,11 @@ class AppContainer(
     app: Application,
 ) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        // Las carátulas propias se conocen antes de pedir cualquier imagen.
+        CustomCovers.init(app)
+    }
     val db = BismoDatabase.build(app)
     val settings = SettingsRepository(app)
     val library = LibraryRepository(app, db, settings)
@@ -63,7 +69,7 @@ class AppContainer(
     val playlists = PlaylistRepository(db)
 
     /** Letras de las canciones (.lrc o incluidas en el archivo). */
-    val lyrics = LyricsRepository(app, settings)
+    val lyrics = LyricsRepository(app, settings, db.tracks())
 
     /** Temporizador para dormir. */
     val sleepTimer = SleepTimer(appScope, player)

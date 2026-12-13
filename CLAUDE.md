@@ -51,7 +51,8 @@ app/src/main/java/com/bismopower/app/
   player/SleepTimer        Temporizador con fundido de 20 s; también "al terminar la canción"
   player/Crossfader        Fundido entre canciones con un segundo ExoPlayer (ver Fase 3)
   library/LyricsParser     LRC + letras incluidas en el archivo (ID3 USLT, Vorbis LYRICS, M4A ©lyr)
-  library/LyricsRepository Busca la letra: .lrc al lado → carpeta de letras (SAF) → incluida
+  library/LyricsRepository Busca la letra: pegada → .lrc al lado → carpeta de letras (SAF) → incluida → internet; desfase por canción
+  library/Lrclib.kt        Letras de LRCLIB (lrclib.net, API abierta): /api/get exacto y /api/search; limpia títulos de YouTube
   ui/player/LyricsView     Letra en el lugar de la carátula; la línea actual se ilumina
   widget/                  Widget 4×1 (RemoteViews): PlayerWidget, WidgetUpdater, WidgetSync
   audio/AudioAnalyzer.kt   Copia en mono del audio (AnalyzerTap, después del ecualizador) para el visualizador
@@ -111,9 +112,30 @@ bits. SIN barra de volumen (el usuario la pidió quitar). La letra y el visualiz
 de la carátula. Sin carátula animada: los "meseros que caminan" de ReChord son videos de Apple
 Music/Spotify sacados con sus APIs privadas; el usuario vio una prueba 3D con IA (MiDaS) y decidió
 no hacer animación.
-`Sheet.PlayerMenu`: diseño, favorita, añadir a lista, letra, temporizador, abrir álbum / artista /
-carpeta (pone `libraryTarget`: `BismoRoot` va a la Biblioteca y cierra el reproductor,
-`LibraryScreen` abre el detalle), información de la canción (`Sheet.TrackInfo`) y borrar.
+`Sheet.PlayerMenu`: diseño, favorita, añadir a lista, letra, buscar/quitar letra de internet,
+desfase de la letra (`Sheet.LyricsOffset`), cambiar carátula / volver a la original, temporizador,
+abrir álbum / artista / carpeta (pone `libraryTarget`: `BismoRoot` va a la Biblioteca y cierra el
+reproductor, `LibraryScreen` abre el detalle), información de la canción (`Sheet.TrackInfo`),
+quitar de la biblioteca y borrar.
+
+**Letras de internet (LRCLIB)**: permiso INTERNET solo para esto. `PlaybackService.announce` llama
+`lyrics.autoFetch(id)` al cambiar de canción; `fetchOnline` busca solo si no hay letra y el ajuste
+`onlineLyrics` está encendido (Ajustes → Letras). Guarda en `filesDir/lyrics_online/`: `<id>.lrc`,
+`<id>.instrumental` o `<id>.none` (no encontrada: no se repite en 7 días; "Buscar en internet" en
+la vista de letra o en el menú ⋯ fuerza la búsqueda). Es la última fuente (gana lo pegado, los .lrc
+y lo incluido). `Lrclib.clean` quita "(Official Video)", "[Letra]", "VEVO", " - Topic" y separa
+"Artista - Canción" (probado con kotlinc). User-Agent con el nombre de la app, como pide LRCLIB.
+Desfase por canción en `filesDir/lyrics_offsets.tsv` (+ = la letra sale después): `LyricsView` y
+`LyricPeek` usan posición − desfase. Desde este equipo no se puede llegar a lrclib.net: probar en el celular.
+
+**Carátulas propias** (`CustomCovers` en `TrackArt.kt`): `filesDir/covers/<id>.jpg` (≤1600 px),
+ganan en `ArtLoader.load`; `trackArtUri` añade `v=<fecha>` para que Coil no reutilice la vieja, y
+el reproductor arma la carátula con `track.artUri()` (escucha `CustomCovers.changes`).
+**Quitar de la biblioteca**: `library.hide(ids)` guarda los ids en `hiddenTracks` (DataStore) y los
+saca de `tracks`; `scan()` no los vuelve a meter; Ajustes → "Mostrar las canciones quitadas".
+**Hi-Res**: lista automática en Listas (`ListView.HiRes`, calidad HI-RES, de mayor a menor kHz y
+bits) y orden "Frecuencia y bits" en Canciones (`SongSort.RATE`; en Android 12 los MP3/AAC no traen
+frecuencia en la biblioteca: quedan al final como "Sin dato").
 
 | Dónde | Gesto | Acción |
 |---|---|---|

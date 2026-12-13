@@ -50,6 +50,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bismopower.app.container
+import kotlinx.coroutines.launch
+import com.bismopower.app.ui.sheets.toast
+import com.bismopower.app.library.Lrclib
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
 import com.bismopower.app.library.Lyrics
 import com.bismopower.app.ui.common.BI
 import com.bismopower.app.ui.theme.T
@@ -88,8 +93,11 @@ fun LyricsView(
     onEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val repo = LocalContext.current.container.lyrics
+    val context = LocalContext.current
+    val repo = context.container.lyrics
+    val scope = rememberCoroutineScope()
     var retry by remember { mutableIntStateOf(0) }
+    var searching by remember(trackId) { mutableStateOf(false) }
     // Cuando se pega o se quita una letra, se vuelve a buscar.
     val changes by repo.changes.collectAsState()
     val state by produceState<LyricsState>(LyricsState.Loading, trackId, retry, changes) {
@@ -97,6 +105,8 @@ fun LyricsView(
         val found = trackId?.let { repo.forTrack(it) }
         value = if (found != null) LyricsState.Found(found) else LyricsState.Missing
     }
+    // Desfase de esta canción (menú ⋯ → "Desfase de la letra"): + = la letra sale después.
+    val offset = remember(trackId, changes) { trackId?.let { repo.offsetOf(it) } ?: 0L }
 
     Box(modifier, contentAlignment = Alignment.Center) {
         when (val s = state) {
@@ -105,7 +115,24 @@ fun LyricsView(
             LyricsState.Missing ->
                 NoLyrics(
                     accent = accent,
+                    searching = searching,
                     onPaste = onEdit,
+                    onSearch = {
+                        val id = trackId
+                        if (id != null && !searching) {
+                            searching = true
+                            scope.launch {
+                                val result = repo.fetchOnline(id, force = true)
+                                searching = false
+                                when (result) {
+                                    is Lrclib.Result.Found, Lrclib.Result.Instrumental -> Unit
+                                    Lrclib.Result.NotFound -> context.toast("LRCLIB no tiene la letra de esta canción")
+                                    Lrclib.Result.Failed -> context.toast("No se pudo conectar. Revisa el internet")
+                                    null -> Unit
+                                }
+                            }
+                        }
+                    },
                     onRetry = {
                         repo.invalidate()
                         retry++
@@ -113,7 +140,7 @@ fun LyricsView(
                 )
             is LyricsState.Found -> {
                 if (s.lyrics.synced) {
-                    SyncedLyrics(s.lyrics, positionMs, accent, onSeek)
+                    SyncedLyrics(s.lyrics, positionMs - offset, accent) { ms -> onSeek(ms + offset) }
                 } else {
                     PlainLyrics(s.lyrics)
                 }
@@ -223,7 +250,9 @@ private fun PlainLyrics(lyrics: Lyrics) {
 @Composable
 private fun NoLyrics(
     accent: Color,
+    searching: Boolean,
     onPaste: () -> Unit,
+    onSearch: () -> Unit,
     onRetry: () -> Unit,
 ) {
     Column(Modifier.padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -250,6 +279,23 @@ private fun NoLyrics(
             Icon(BI.Paste, null, tint = ink.onAccent, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(8.dp))
             Text("Pegar la letra", style = T.label, color = ink.onAccent)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(ink.chip)
+                .clickable { onSearch() }
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (searching) {
+                CircularProgressIndicator(Modifier.size(16.dp), color = ink.text, strokeWidth = 2.dp)
+            } else {
+                Icon(BI.Search, null, tint = ink.text, modifier = Modifier.size(17.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(if (searching) "Buscando…" else "Buscar en internet (LRCLIB)", style = T.label, color = ink.text)
         }
         Spacer(Modifier.height(6.dp))
         Text(

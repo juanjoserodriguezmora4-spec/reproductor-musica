@@ -1,6 +1,8 @@
 package com.bismopower.app.ui.player
 
 import androidx.activity.compose.BackHandler
+import com.bismopower.app.library.artUri
+import com.bismopower.app.library.CustomCovers
 import com.bismopower.app.library.Lyrics
 import com.bismopower.app.library.AudioQuality
 import com.bismopower.app.library.AudioFormat
@@ -141,9 +143,15 @@ fun PlayerScreen(
     val appDark = LocalBismo.current.dark
     val ink = if (appDark) DarkInk else LightInk
     val player = LocalContext.current.container.player
-    val s by player.state.collectAsStateWithLifecycle()
+    val live by player.state.collectAsStateWithLifecycle()
     val queue by player.queue.collectAsStateWithLifecycle()
     val app = LocalContext.current.container
+    // La canción que suena tal como está en la biblioteca (formato, calidad, álbum, carpeta).
+    val tracks by app.library.tracks.collectAsStateWithLifecycle(initialValue = emptyList())
+    val track = remember(tracks, live.currentId) { tracks.firstOrNull { it.id == live.currentId } }
+    // Con carátula propia (menú ⋯ → "Cambiar carátula") la dirección cambia y se ve al momento.
+    val coverVersion by CustomCovers.changes.collectAsStateWithLifecycle()
+    val s = remember(live, track, coverVersion) { if (track != null) live.copy(artwork = track.artUri().toString()) else live }
     val sheets = LocalSheets.current
     val favs by app.playlists.favoriteIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val sleep by app.sleepTimer.state.collectAsStateWithLifecycle()
@@ -164,9 +172,6 @@ fun PlayerScreen(
         )
     // Diseño del reproductor (menú ⋯ → "Diseño del reproductor").
     val style = appSettings?.playerStyle ?: "PORTADA"
-    // La canción que suena tal como está en la biblioteca (formato, calidad, álbum, carpeta).
-    val tracks by app.library.tracks.collectAsStateWithLifecycle(initialValue = emptyList())
-    val track = remember(tracks, s.currentId) { tracks.firstOrNull { it.id == s.currentId } }
     fun setView(mode: String) {
         app.appScope.launch { app.settings.set(SettingsRepository.PLAYER_VIEW, mode) }
     }
@@ -1375,13 +1380,14 @@ private fun LyricPeek(
     val repo = LocalContext.current.container.lyrics
     val changes by repo.changes.collectAsStateWithLifecycle()
     val lyrics by produceState<Lyrics?>(null, trackId, changes) { value = trackId?.let { repo.forTrack(it) } }
+    val offset = remember(trackId, changes) { trackId?.let { repo.offsetOf(it) } ?: 0L }
     val l = lyrics
     val text =
         when {
             l == null -> "Sin letra · toca para añadirla"
             !l.synced -> l.lines.firstOrNull { it.text.isNotBlank() }?.text?.trim() ?: "Ver la letra"
             else -> {
-                val i = l.lines.indexOfLast { it.timeMs <= positionMs }
+                val i = l.lines.indexOfLast { it.timeMs <= positionMs - offset + 200 }
                 l.lines.getOrNull(i)?.text?.trim().orEmpty().ifEmpty { "Por ahora, solo el ritmo" }
             }
         }

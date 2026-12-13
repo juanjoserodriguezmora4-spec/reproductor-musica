@@ -31,6 +31,8 @@ fun trackArtUri(
         .authority("track")
         .appendPath(trackId.toString())
         .apply { if (useAlbumArt) appendQueryParameter("album", albumId.toString()) }
+        // Con carátula propia cambia la dirección: Coil no reutiliza la imagen vieja.
+        .apply { CustomCovers.version(trackId)?.let { appendQueryParameter("v", it.toString()) } }
         .build()
 
 /** Nombre que pone BismoPower cuando la canción no trae álbum. */
@@ -74,7 +76,8 @@ object ArtLoader {
         val albumId = artUri.getQueryParameter("album")?.toLongOrNull()
         val audio = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, trackId)
         val bitmap =
-            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) systemThumbnail(context, audio, maxPx) else null)
+            CustomCovers.load(context, trackId, maxPx)
+                ?: (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) systemThumbnail(context, audio, maxPx) else null)
                 ?: embedded(context, audio, maxPx)
                 ?: albumId?.let { album(context, it, maxPx) }
         // Palette (colores del reproductor) no puede leer bitmaps que viven en la GPU.
@@ -133,5 +136,80 @@ object ArtLoader {
         while (bounds.outWidth / (sample * 2) >= maxPx && bounds.outHeight / (sample * 2) >= maxPx) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+}
+
+/**
+ * Carátulas elegidas por el usuario (menú ⋯ → "Cambiar carátula"). Se guardan en
+ * `filesDir/covers/<id>.jpg` (máximo 1600 px) y ganan a la del archivo. El archivo de música no
+ * se toca. [changes] sube al cambiar alguna, para que el reproductor la vuelva a pedir.
+ */
+object CustomCovers {
+    private val versions = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+    private val _changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val changes: kotlinx.coroutines.flow.StateFlow<Int> = _changes
+
+    private fun dir(context: Context) = File(context.filesDir, "covers")
+
+    private fun file(
+        context: Context,
+        trackId: Long,
+    ) = File(dir(context), "$trackId.jpg")
+
+    /** Lee cuáles canciones tienen carátula propia. Se llama una vez al abrir la app. */
+    fun init(context: Context) {
+        dir(context).listFiles()?.forEach { f -> f.nameWithoutExtension.toLongOrNull()?.let { versions[it] = f.lastModified() } }
+    }
+
+    fun version(trackId: Long): Long? = versions[trackId]
+
+    fun has(trackId: Long): Boolean = versions.containsKey(trackId)
+
+    fun load(
+        context: Context,
+        trackId: Long,
+        maxPx: Int,
+    ): Bitmap? {
+        if (!has(trackId)) return null
+        val f = file(context, trackId)
+        if (!f.exists()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= maxPx && bounds.outHeight / (sample * 2) >= maxPx) sample *= 2
+        return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+
+    /** Copia la imagen elegida (reducida a 1600 px como mucho). Devuelve false si no se pudo leer. */
+    suspend fun set(
+        context: Context,
+        trackId: Long,
+        image: Uri,
+    ): Boolean =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(image)?.use { it.readBytes() } ?: return@runCatching false
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0) return@runCatching false
+                var sample = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
+                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@runCatching false
+                dir(context).mkdirs()
+                val f = file(context, trackId)
+                f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                versions[trackId] = f.lastModified()
+                _changes.value++
+                true
+            }.getOrDefault(false)
+        }
+
+    suspend fun remove(
+        context: Context,
+        trackId: Long,
+    ) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching { file(context, trackId).delete() }
+        versions.remove(trackId)
+        _changes.value++
     }
 }

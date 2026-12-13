@@ -474,6 +474,12 @@ private fun SongsSection(
                         sort == SongSort.ALBUM -> t.album
                         sort == SongSort.DATE -> monthYear.format(java.util.Date(t.dateAdded * 1000L))
                         sort == SongSort.DURATION -> fmtDuration(t.durationMs)
+                        sort == SongSort.RATE ->
+                            when {
+                                t.sampleRate <= 0 -> "Sin dato"
+                                t.sampleRate % 1000 == 0 -> "${t.sampleRate / 1000} kHz"
+                                else -> "%.1f kHz".format(java.util.Locale.US, t.sampleRate / 1000f).replace('.', ',')
+                            }
                         else -> "$i de ${sorted.size}"
                     }
                 },
