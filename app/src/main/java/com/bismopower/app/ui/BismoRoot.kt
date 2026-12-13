@@ -175,6 +175,10 @@ fun BismoRoot(
                             sheets.open(Sheet.MoveToAlbum(selection.inOrder()))
                             selection.clear()
                         },
+                        onCover = {
+                            sheets.open(Sheet.CoverSearch(selection.inOrder()))
+                            selection.clear()
+                        },
                         onDelete = {
                             deleter.request(selection.inOrder()) { selection.clear() }
                         },

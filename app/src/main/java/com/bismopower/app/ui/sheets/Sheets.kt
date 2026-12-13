@@ -3,7 +3,6 @@ package com.bismopower.app.ui.sheets
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import com.bismopower.app.library.Lrclib
 import com.bismopower.app.library.CustomCovers
 import androidx.compose.runtime.produceState
 import androidx.activity.result.contract.ActivityResultContracts
@@ -192,6 +191,16 @@ sealed interface Sheet {
         val track: TrackEntity,
     ) : Sheet
 
+    /** Elegir de qué proveedor de internet sale la letra de esta canción. */
+    data class LyricsProviders(
+        val track: TrackEntity,
+    ) : Sheet
+
+    /** Buscar una carátula en internet para estas canciones (una, o las seleccionadas). */
+    data class CoverSearch(
+        val tracks: List<TrackEntity>,
+    ) : Sheet
+
     /** Estilo y color del visualizador. [accent] es el color de la canción (para la paleta "Carátula"). */
     data class Visualizer(
         val accent: Color,
@@ -285,6 +294,8 @@ fun SheetHost(controller: SheetController) {
                             is Sheet.PlayerMenu -> PlayerMenuSheet(sheet, controller)
                             is Sheet.TrackInfo -> TrackInfoSheet(sheet)
                             is Sheet.LyricsOffset -> LyricsOffsetSheet(sheet)
+                            is Sheet.CoverSearch -> CoverSearchSheet(sheet, controller)
+                            is Sheet.LyricsProviders -> LyricsProvidersSheet(sheet, controller)
                             null -> Unit
                         }
                     }
@@ -375,41 +386,45 @@ private fun ColumnScope.PlayerMenuSheet(
             Text(t.artist, style = T.small, color = LocalBismo.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    SheetRow(BI.Fullscreen, if (portada) "Diseño del reproductor: Portada (cambiar a Clásico)" else "Diseño del reproductor: Clásico (cambiar a Portada)") {
-        app.appScope.launch { app.settings.set(SettingsRepository.PLAYER_STYLE, if (portada) "CLASSIC" else "PORTADA") }
-        controller.close()
-    }
-    SheetRow(if (fav) BI.HeartFill else BI.Heart, if (fav) "Quitar de favoritas" else "Añadir a favoritas", highlight = fav) {
-        app.appScope.launch { app.playlists.toggleFavorite(t.id) }
-    }
-    SheetRow(BI.PlaylistAdd, "Añadir a una lista") { controller.open(Sheet.AddToPlaylist(listOf(t.id))) }
-    SheetRow(BI.Lyrics, "Añadir o editar la letra") { controller.open(Sheet.Lyrics(t.id, t.title, t.artist)) }
-    LyricsOnlineRows(t, controller)
-    SheetRow(BI.Sliders, "Desfase de la letra") { controller.open(Sheet.LyricsOffset(t.id, t.title)) }
-    CoverRows(t, controller)
-    SheetRow(BI.Timer, "Temporizador") { controller.open(Sheet.SleepTimer) }
-    SheetRow(BI.Disc, "Abrir álbum: ${t.album}") {
-        app.libraryTarget.value = LibraryTarget.Album(t.albumId, t.album, t.artist)
-        controller.close()
-    }
-    SheetRow(BI.User, "Abrir artista: ${t.artist}") {
-        app.libraryTarget.value = LibraryTarget.Artist(t.artist)
-        controller.close()
-    }
-    SheetRow(BI.Folder, "Abrir carpeta: ${java.io.File(t.folder).name.ifBlank { t.folder }}") {
-        app.libraryTarget.value = LibraryTarget.Folder(t.folder)
-        controller.close()
-    }
-    SheetRow(BI.Info, "Información de la canción") { controller.open(Sheet.TrackInfo(t)) }
-    HideRow(t, controller)
-    val deleter = LocalDeleter.current
-    SheetRow(BI.Trash, "Borrar del teléfono", danger = true) {
-        controller.close()
-        deleter.request(listOf(t))
+    // Muchas opciones: se desplaza si no cabe.
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.7f).dp
+    Column(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState())) {
+        SheetRow(BI.Fullscreen, if (portada) "Diseño del reproductor: Portada (cambiar a Clásico)" else "Diseño del reproductor: Clásico (cambiar a Portada)") {
+            app.appScope.launch { app.settings.set(SettingsRepository.PLAYER_STYLE, if (portada) "CLASSIC" else "PORTADA") }
+            controller.close()
+        }
+        SheetRow(if (fav) BI.HeartFill else BI.Heart, if (fav) "Quitar de favoritas" else "Añadir a favoritas", highlight = fav) {
+            app.appScope.launch { app.playlists.toggleFavorite(t.id) }
+        }
+        SheetRow(BI.PlaylistAdd, "Añadir a una lista") { controller.open(Sheet.AddToPlaylist(listOf(t.id))) }
+        SheetRow(BI.Lyrics, "Añadir o editar la letra") { controller.open(Sheet.Lyrics(t.id, t.title, t.artist)) }
+        LyricsOnlineRows(t, controller)
+        SheetRow(BI.Sliders, "Desfase de la letra") { controller.open(Sheet.LyricsOffset(t.id, t.title)) }
+        CoverRows(t, controller)
+        SheetRow(BI.Timer, "Temporizador") { controller.open(Sheet.SleepTimer) }
+        SheetRow(BI.Disc, "Abrir álbum: ${t.album}") {
+            app.libraryTarget.value = LibraryTarget.Album(t.albumId, t.album, t.artist)
+            controller.close()
+        }
+        SheetRow(BI.User, "Abrir artista: ${t.artist}") {
+            app.libraryTarget.value = LibraryTarget.Artist(t.artist)
+            controller.close()
+        }
+        SheetRow(BI.Folder, "Abrir carpeta: ${java.io.File(t.folder).name.ifBlank { t.folder }}") {
+            app.libraryTarget.value = LibraryTarget.Folder(t.folder)
+            controller.close()
+        }
+        SheetRow(BI.Info, "Información de la canción") { controller.open(Sheet.TrackInfo(t)) }
+        HideRow(t, controller)
+        val deleter = LocalDeleter.current
+        SheetRow(BI.Trash, "Borrar del teléfono", danger = true) {
+            controller.close()
+            deleter.request(listOf(t))
+        }
     }
 }
 
-/** "Buscar la letra en internet" o, si la que hay vino de LRCLIB y no es la correcta, "Quitar". */
+/** "Elegir proveedor de letras" y, si la que hay vino de internet y no es la correcta, "Quitar". */
 @Composable
 private fun LyricsOnlineRows(
     t: TrackEntity,
@@ -420,25 +435,12 @@ private fun LyricsOnlineRows(
     val changes by app.lyrics.changes.collectAsState()
     val lyrics by produceState<com.bismopower.app.library.Lyrics?>(null, t.id, changes) { value = app.lyrics.forTrack(t.id) }
     val l = lyrics
-    if (l?.source == LyricsRepository.ONLINE) {
-        SheetRow(BI.Close, "Quitar la letra de internet (si no es la de esta canción)") {
+    // Siempre: elegir entre los proveedores (también para cambiar una letra que salió mal).
+    SheetRow(BI.Search, "Elegir proveedor de letras (buscar en internet)") { controller.open(Sheet.LyricsProviders(t)) }
+    if (l != null && l.source == LyricsRepository.ONLINE) {
+        SheetRow(BI.Close, "Quitar la letra de internet${l.provider?.let { " ($it)" } ?: ""}") {
             app.appScope.launch { app.lyrics.removeOnline(t.id) }
             controller.close()
-        }
-    } else if (l == null) {
-        SheetRow(BI.Search, "Buscar la letra en internet (LRCLIB)") {
-            controller.close()
-            app.appScope.launch {
-                val msg =
-                    when (app.lyrics.fetchOnline(t.id, force = true)) {
-                        is Lrclib.Result.Found -> "Letra encontrada"
-                        Lrclib.Result.Instrumental -> "LRCLIB dice que es instrumental"
-                        Lrclib.Result.NotFound -> "LRCLIB no tiene la letra de esta canción"
-                        Lrclib.Result.Failed -> "No se pudo conectar. Revisa el internet"
-                        null -> null
-                    }
-                if (msg != null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { context.toast(msg) }
-            }
         }
     }
 }
@@ -465,7 +467,8 @@ private fun CoverRows(
                 }
             }
         }
-    SheetRow(BI.Edit, "Cambiar carátula") { picker.launch("image/*") }
+    SheetRow(BI.Download, "Buscar carátula en internet") { controller.open(Sheet.CoverSearch(listOf(t))) }
+    SheetRow(BI.Edit, "Cambiar carátula (elegir una imagen)") { picker.launch("image/*") }
     if (hasCustom) {
         SheetRow(BI.Retry, "Volver a la carátula original") {
             app.appScope.launch { CustomCovers.remove(context, t.id) }

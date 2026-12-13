@@ -29,11 +29,13 @@ import java.nio.ByteBuffer
  *    funciona en teléfonos más viejos; para los nuevos está el punto 2.
  * 2. Un .lrc con ese nombre dentro de la "carpeta de letras" elegida en Ajustes (o sus subcarpetas).
  * 3. La letra guardada dentro del propio archivo de audio (ver [TagLyrics]).
- * 4. La que se bajó de internet (LRCLIB, ver [Lrclib]); se guarda en `filesDir/lyrics_online/`.
+ * 4. La que se bajó de internet ([LyricsSources]); se guarda en `filesDir/lyrics_online/`
+ *    (`<id>.lrc` + `<id>.from` con el proveedor).
  *
  * Si no hay ninguna y "Letras de internet" está encendido, [autoFetch] (lo llama el servicio al
- * cambiar de canción) la busca en LRCLIB una sola vez. Lo que no se encontró no se vuelve a pedir
- * en 7 días (archivo `<id>.none`), salvo que el usuario toque "Buscar en internet".
+ * cambiar de canción) la busca una sola vez en los proveedores, en el orden de [AUTO_ORDER]: gana
+ * la primera sincronizada. Lo que no se encontró no se vuelve a pedir en 7 días (archivo
+ * `<id>.none`), salvo que el usuario toque "Buscar en internet" o elija un proveedor a mano.
  *
  * También guarda el desfase de la letra de cada canción ([offsetOf], [setOffset]).
  */
@@ -167,17 +169,101 @@ class LyricsRepository(
 
     private fun instrumentalFile(trackId: Long) = File(onlineDir, "$trackId.instrumental")
 
+    private fun fromFile(trackId: Long) = File(onlineDir, "$trackId.from")
+
     private fun noneFile(trackId: Long) = File(onlineDir, "$trackId.none")
 
     private fun online(trackId: Long): Lyrics? {
-        if (instrumentalFile(trackId).exists()) return Lyrics(listOf(LyricLine(0, "Instrumental")), synced = false, source = ONLINE)
+        // Las bajadas antes de que hubiera varios proveedores son todas de LRCLIB.
+        val provider = runCatching { fromFile(trackId).takeIf { it.exists() }?.readText()?.trim() }.getOrNull()
+            ?.let { LyricsSources.Source.of(it)?.label ?: it } ?: LyricsSources.Source.LRCLIB.label
+        if (instrumentalFile(trackId).exists()) {
+            return Lyrics(listOf(LyricLine(0, "Instrumental")), synced = false, source = ONLINE, provider = provider)
+        }
         val text = runCatching { onlineFile(trackId).takeIf { it.exists() }?.readText() }.getOrNull() ?: return null
-        return LrcParser.parse(text, ONLINE)
+        return LrcParser.parse(text, ONLINE)?.copy(provider = provider)
+    }
+
+    private val videoIds = HashMap<Long, String?>()
+    private val YOUTUBE = Regex("""(?:youtube\.com/(?:watch\?(?:[^"\s]*&)?v=|shorts/|embed/)|youtu\.be/)([A-Za-z0-9_-]{11})""")
+
+    /**
+     * El id del video de YouTube de la canción, si lo trae dentro (Bruma/yt-dlp guardan el enlace
+     * en el comentario o en "purl"). Se busca como texto en el principio y el final del archivo.
+     */
+    private fun videoIdOf(trackId: Long): String? {
+        synchronized(videoIds) { if (videoIds.containsKey(trackId)) return videoIds[trackId] }
+        val audio = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, trackId)
+        val id =
+            runCatching {
+                readEnds(audio)?.let { (head, tail) ->
+                    // Sin los ceros (texto UTF-16 de algunas etiquetas ID3).
+                    fun look(b: ByteArray) = YOUTUBE.find(String(b, Charsets.ISO_8859_1).replace("\u0000", ""))?.groupValues?.get(1)
+                    look(head) ?: look(tail)
+                }
+            }.getOrNull()
+        synchronized(videoIds) { videoIds[trackId] = id }
+        return id
+    }
+
+    /** Lo que se le pasa a los proveedores: título y artista limpios, duración e id de YouTube. */
+    private suspend fun queryFor(trackId: Long): LyricsSources.Query? {
+        val t = tracks.byId(trackId) ?: return null
+        val (title, artist) = Lrclib.clean(t.title, t.artist)
+        return LyricsSources.Query(title, artist, t.album, (t.durationMs / 1000).toInt(), videoIdOf(trackId))
+    }
+
+    /** true si la canción trae el enlace de YouTube (para SimpMusic). */
+    suspend fun hasVideoId(trackId: Long): Boolean = withContext(Dispatchers.IO) { videoIdOf(trackId) != null }
+
+    /** Busca en un solo proveedor, sin guardar nada (para la hoja "Elegir proveedor"). */
+    suspend fun searchIn(
+        source: LyricsSources.Source,
+        trackId: Long,
+    ): Lrclib.Result =
+        withContext(Dispatchers.IO) {
+            val q = queryFor(trackId) ?: return@withContext Lrclib.Result.NotFound
+            LyricsSources.find(source, q)
+        }
+
+    /** Usa la letra que se eligió de un proveedor (reemplaza la de internet que hubiera). */
+    suspend fun useOnline(
+        trackId: Long,
+        source: LyricsSources.Source,
+        result: Lrclib.Result,
+    ) = withContext(Dispatchers.IO) {
+        save(trackId, source, result)
+        forget(trackId)
+    }
+
+    private fun save(
+        trackId: Long,
+        source: LyricsSources.Source,
+        result: Lrclib.Result,
+    ) {
+        runCatching {
+            onlineDir.mkdirs()
+            when (result) {
+                is Lrclib.Result.Found -> {
+                    onlineFile(trackId).writeText(result.text)
+                    instrumentalFile(trackId).delete()
+                }
+                Lrclib.Result.Instrumental -> {
+                    instrumentalFile(trackId).writeText("")
+                    onlineFile(trackId).delete()
+                }
+                else -> return
+            }
+            fromFile(trackId).writeText(source.id)
+            noneFile(trackId).delete()
+        }
     }
 
     /**
-     * La busca en LRCLIB si la canción no tiene letra. Sin [force] respeta el ajuste "Letras de
-     * internet" y no repite búsquedas fallidas de los últimos 7 días. Devuelve lo que pasó.
+     * La busca en internet si la canción no tiene letra, proveedor por proveedor ([AUTO_ORDER]):
+     * gana la primera sincronizada; si solo hay sin tiempos, la del primero que la tenga. Sin
+     * [force] respeta el ajuste "Letras de internet" y no repite búsquedas fallidas de los últimos
+     * 7 días. Devuelve lo que pasó (Failed solo si ningún proveedor respondió).
      */
     suspend fun fetchOnline(
         trackId: Long,
@@ -190,23 +276,41 @@ class LyricsRepository(
             if (!force && none.exists() && System.currentTimeMillis() - none.lastModified() < RETRY_MS) return@withContext null
             synchronized(fetching) { if (!fetching.add(trackId)) return@withContext null }
             try {
-                val t = tracks.byId(trackId) ?: return@withContext null
-                val result = Lrclib.find(t.title, t.artist, t.album, (t.durationMs / 1000).toInt())
-                onlineDir.mkdirs()
-                when (result) {
-                    is Lrclib.Result.Found -> {
-                        runCatching { onlineFile(trackId).writeText(result.text) }
-                        none.delete()
+                val q = queryFor(trackId) ?: return@withContext null
+                var plain: Pair<LyricsSources.Source, Lrclib.Result.Found>? = null
+                var answered = false
+                var chosen: Pair<LyricsSources.Source, Lrclib.Result>? = null
+                for (source in AUTO_ORDER) {
+                    if (source == LyricsSources.Source.SIMPMUSIC && q.videoId == null) continue
+                    val r = LyricsSources.find(source, q)
+                    if (r != Lrclib.Result.Failed) answered = true
+                    if (r is Lrclib.Result.Found && r.synced) {
+                        chosen = source to r
+                        break
                     }
-                    Lrclib.Result.Instrumental -> {
-                        runCatching { instrumentalFile(trackId).writeText("") }
-                        none.delete()
+                    if (r is Lrclib.Result.Found && plain == null) plain = source to r
+                    // Solo las bases abiertas saben bien si una canción es instrumental.
+                    if (r == Lrclib.Result.Instrumental && plain == null &&
+                        (source == LyricsSources.Source.LRCLIB || source == LyricsSources.Source.SIMPMUSIC)
+                    ) {
+                        chosen = source to r
+                        break
                     }
-                    Lrclib.Result.NotFound -> runCatching { none.writeText("") }
-                    Lrclib.Result.Failed -> Unit
                 }
-                if (result is Lrclib.Result.Found || result == Lrclib.Result.Instrumental) forget(trackId)
-                result
+                val pick = chosen ?: plain
+                onlineDir.mkdirs()
+                when {
+                    pick != null -> {
+                        save(trackId, pick.first, pick.second)
+                        forget(trackId)
+                    }
+                    answered -> runCatching { none.writeText("") }
+                }
+                when {
+                    pick != null -> pick.second
+                    answered -> Lrclib.Result.NotFound
+                    else -> Lrclib.Result.Failed
+                }
             } finally {
                 synchronized(fetching) { fetching -= trackId }
             }
@@ -223,6 +327,7 @@ class LyricsRepository(
             runCatching {
                 onlineFile(trackId).delete()
                 instrumentalFile(trackId).delete()
+                fromFile(trackId).delete()
                 onlineDir.mkdirs()
                 // Que no la vuelva a bajar sola: si se quiere, "Buscar en internet".
                 noneFile(trackId).writeText("")
@@ -328,8 +433,19 @@ class LyricsRepository(
         /** El [Lyrics.source] de las letras pegadas a mano. */
         const val PASTED = "pegada a mano"
 
-        /** El [Lyrics.source] de las letras bajadas de LRCLIB. */
-        const val ONLINE = "LRCLIB"
+        /** El [Lyrics.source] de las letras bajadas de internet (el proveedor va en [Lyrics.provider]). */
+        const val ONLINE = "de internet"
+
+        /** Orden de la búsqueda automática: primero las abiertas y la que busca por el id de YouTube. */
+        val AUTO_ORDER =
+            listOf(
+                LyricsSources.Source.SIMPMUSIC,
+                LyricsSources.Source.LRCLIB,
+                LyricsSources.Source.MUSIXMATCH,
+                LyricsSources.Source.NETEASE,
+                LyricsSources.Source.KUGOU,
+                LyricsSources.Source.QQ,
+            )
         private const val RETRY_MS = 7L * 24 * 60 * 60 * 1000
         private const val HEAD_BYTES = 512 * 1024
         private const val TAIL_BYTES = 2 * 1024 * 1024

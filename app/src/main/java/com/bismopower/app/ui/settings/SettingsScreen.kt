@@ -220,8 +220,8 @@ fun SettingsScreen(
                 Divider()
                 ToggleRow(
                     BI.Search,
-                    "Letras de internet (LRCLIB)",
-                    "Si una canción no tiene letra, la busca sola en lrclib.net. Solo se envía el título, el artista, el álbum y la duración.",
+                    "Letras de internet",
+                    "Si una canción no tiene letra, la busca sola: SimpMusic, LRCLIB, Musixmatch, NetEase, KuGou y QQ Music. Solo se envía el título, el artista, la duración y el enlace de YouTube.",
                     checked = s.onlineLyrics,
                 ) { on -> scope.launch { app.settings.set(SettingsRepository.ONLINE_LYRICS, on) } }
             }

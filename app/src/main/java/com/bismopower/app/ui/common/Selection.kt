@@ -105,6 +105,7 @@ fun SelectionBar(
     onAddToList: () -> Unit,
     onFavorite: () -> Unit,
     onAlbum: () -> Unit,
+    onCover: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val c = LocalBismo.current
@@ -158,6 +159,7 @@ fun SelectionBar(
             BarAction(BI.PlaylistAdd, "Lista", onClick = onAddToList)
             BarAction(BI.Heart, "Favorita", onClick = onFavorite)
             BarAction(BI.Disc, "Álbum", onClick = onAlbum)
+            BarAction(BI.Download, "Carátula", onClick = onCover)
             BarAction(BI.Trash, "Borrar", tint = c.err, onClick = onDelete)
         }
     }

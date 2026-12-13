@@ -14,6 +14,8 @@ data class Lyrics(
     val synced: Boolean,
     /** De dónde salió: "archivo .lrc" o "incluida en la canción". */
     val source: String,
+    /** Si vino de internet, el nombre del proveedor (LRCLIB, NetEase…). */
+    val provider: String? = null,
 )
 
 /** La letra otra vez como texto LRC (o texto normal si no tiene tiempos), para poder editarla. */

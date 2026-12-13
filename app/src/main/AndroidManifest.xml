@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Leer la música del teléfono -->
-    <!-- Solo para buscar letras en LRCLIB (se puede apagar en Ajustes). -->
+    <!-- Solo para buscar letras y carátulas en internet (las letras automáticas se apagan en Ajustes). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission

@@ -421,6 +421,9 @@ private fun SongsSection(
     val seed = settings?.shuffleSeed ?: 0L
     // La lista en el orden elegido: tocar una canción o "Reproducir" sigue este mismo orden.
     val sorted = remember(tracks, sort, seed) { tracks.sortedFor(sort, seed) }
+    // Si lo que suena salió de esta lista, la cola sigue el orden nuevo (por ejemplo al mezclar).
+    // Se espera a tener los ajustes: con el orden por defecto se desordenaría la cola al abrir.
+    LaunchedEffect(sorted, settings != null) { if (settings != null) app.player.followSongOrder(sorted) }
     val selection = LocalSelection.current
     SideEffect { selection.visible = sorted }
     val playingAt = remember(sorted, current.currentId) { sorted.indexOfFirst { it.id == current.currentId } }
@@ -444,11 +447,11 @@ private fun SongsSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     // Siempre en orden (sin el modo aleatorio del reproductor): primero la 1, luego la 2…
-                    PrimaryButton("Reproducir", { app.player.play(sorted, 0) }, Modifier.weight(1f), icon = BI.Play)
+                    PrimaryButton("Reproducir", { app.player.play(sorted, 0, songsTab = true) }, Modifier.weight(1f), icon = BI.Play)
                     SortButton(sort, onPick = { scope.launch { app.settings.setSongSort(it.id) } })
                 }
             }
-            trackItems(sorted, current.currentId)
+            trackItems(sorted, current.currentId, songsTab = true)
         }
         if (alphabetic) {
             AlphabetIndex(
@@ -538,6 +541,7 @@ private fun LazyListScope.trackItems(
     tracks: List<TrackEntity>,
     currentId: Long?,
     numbered: Boolean = false,
+    songsTab: Boolean = false,
 ) {
     itemsIndexed(tracks, key = { _, t -> t.id }) { i, t ->
         val app = LocalContext.current.container
@@ -565,7 +569,7 @@ private fun LazyListScope.trackItems(
                         TrackMoreButton(t)
                     }
                 },
-                onClick = { if (picking) selection.toggle(t) else app.player.play(tracks, i) },
+                onClick = { if (picking) selection.toggle(t) else app.player.play(tracks, i, songsTab = songsTab) },
             )
         }
     }

@@ -204,13 +204,21 @@ class PlayerConnection(
 
     fun position(): Long = controller?.currentPosition ?: 0L
 
+    /**
+     * true si la cola salió de la pestaña Canciones: al cambiar ahí el orden (o "Mezclar la lista")
+     * la cola sigue el orden nuevo ([followSongOrder]). Cualquier otro [play] lo apaga.
+     */
+    private var fromSongs = false
+
     /** Reproduce una lista de canciones empezando en [start]. */
     fun play(
         tracks: List<TrackEntity>,
         start: Int,
         shuffle: Boolean = false,
+        songsTab: Boolean = false,
     ) {
         if (tracks.isEmpty()) return
+        fromSongs = songsTab
         val index = if (shuffle) tracks.indices.random() else start.coerceIn(0, tracks.size - 1)
         withController { c ->
             c.setMediaItems(tracks.map { it.toMediaItem() }, index, 0L)
@@ -219,6 +227,32 @@ class PlayerConnection(
             c.play()
         }
     }
+
+    /**
+     * Pone la cola en el orden nuevo de la pestaña Canciones sin cortar la que suena: la siguiente
+     * pasa a ser la que sigue en la lista nueva. Solo si la cola salió de Canciones y todas sus
+     * canciones están en [sorted]; respeta las que el usuario quitó de la cola.
+     */
+    fun followSongOrder(sorted: List<TrackEntity>) =
+        withController { c ->
+            if (!fromSongs || c.shuffleModeEnabled) return@withController
+            val count = c.mediaItemCount
+            if (count < 2) return@withController
+            val ids = List(count) { c.getMediaItemAt(it).mediaId.toLongOrNull() ?: return@withController }
+            val inQueue = ids.toHashSet()
+            val wanted = sorted.filter { it.id in inQueue }
+            // Algo de la cola no está en Canciones (o hay repetidas): no se toca.
+            if (wanted.size != count) return@withController
+            if (wanted.map { it.id } == ids) return@withController
+            val cur = c.currentMediaItemIndex.coerceIn(0, count - 1)
+            val newCur = wanted.indexOfFirst { it.id == ids[cur] }
+            if (newCur < 0) return@withController
+            // Se quita todo menos la que suena y se pone lo demás alrededor, ya en el orden nuevo.
+            if (cur + 1 < count) c.removeMediaItems(cur + 1, count)
+            if (cur > 0) c.removeMediaItems(0, cur)
+            if (newCur > 0) c.addMediaItems(0, wanted.subList(0, newCur).map { it.toMediaItem() })
+            if (newCur + 1 < wanted.size) c.addMediaItems(wanted.subList(newCur + 1, wanted.size).map { it.toMediaItem() })
+        }
 
     /** Da una orden directa al reproductor apenas esté conectado (la usa el widget). */
     fun command(block: (MediaController) -> Unit) = withController(block)

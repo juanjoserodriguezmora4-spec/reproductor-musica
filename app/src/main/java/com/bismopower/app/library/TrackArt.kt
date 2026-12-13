@@ -204,10 +204,65 @@ object CustomCovers {
             }.getOrDefault(false)
         }
 
+    /**
+     * Pone la misma imagen (bajada de internet) en varias canciones. Si es un JPEG de 3000 px o
+     * menos se guarda tal cual, sin volver a comprimirla; si es más grande se reduce a 3000 px.
+     * Devuelve el tamaño guardado (ancho, alto) o null si la imagen no se pudo leer.
+     */
+    suspend fun setBytes(
+        context: Context,
+        trackIds: List<Long>,
+        bytes: ByteArray,
+    ): Pair<Int, Int>? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                if (trackIds.isEmpty()) return@runCatching null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val w = bounds.outWidth
+                val h = bounds.outHeight
+                if (w <= 0 || h <= 0) return@runCatching null
+                val jpeg = bytes.size > 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+                val data: ByteArray
+                val size: Pair<Int, Int>
+                if (jpeg && maxOf(w, h) <= MAX_DOWNLOADED) {
+                    data = bytes
+                    size = w to h
+                } else {
+                    var sample = 1
+                    while (maxOf(w, h) / (sample * 2) >= MAX_DOWNLOADED) sample *= 2
+                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@runCatching null
+                    val scale = minOf(1f, MAX_DOWNLOADED.toFloat() / maxOf(decoded.width, decoded.height))
+                    val bmp =
+                        if (scale < 1f) {
+                            Bitmap.createScaledBitmap(decoded, (decoded.width * scale).toInt(), (decoded.height * scale).toInt(), true)
+                        } else {
+                            decoded
+                        }
+                    val out = java.io.ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    data = out.toByteArray()
+                    size = bmp.width to bmp.height
+                }
+                dir(context).mkdirs()
+                for (id in trackIds) {
+                    val f = file(context, id)
+                    f.writeBytes(data)
+                    // Siempre una versión nueva (aunque se escriba dos veces en el mismo segundo).
+                    versions[id] = maxOf(f.lastModified(), (versions[id] ?: 0L) + 1)
+                }
+                _changes.value++
+                size
+            }.getOrNull()
+        }
+
+    /** Lado más grande que se guarda de una carátula bajada de internet. */
+    private const val MAX_DOWNLOADED = 3000
+
     suspend fun remove(
         context: Context,
         trackId: Long,
-    ) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    ) =kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         runCatching { file(context, trackId).delete() }
         versions.remove(trackId)
         _changes.value++

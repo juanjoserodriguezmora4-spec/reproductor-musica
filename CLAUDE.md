@@ -53,6 +53,10 @@ app/src/main/java/com/bismopower/app/
   library/LyricsParser     LRC + letras incluidas en el archivo (ID3 USLT, Vorbis LYRICS, M4A ©lyr)
   library/LyricsRepository Busca la letra: pegada → .lrc al lado → carpeta de letras (SAF) → incluida → internet; desfase por canción
   library/Lrclib.kt        Letras de LRCLIB (lrclib.net, API abierta): /api/get exacto y /api/search; limpia títulos de YouTube
+  library/LyricsSources.kt Proveedores de letras: SimpMusic (por id de YouTube), LRCLIB, Musixmatch, NetEase, KuGou, QQ Music
+  library/CoverSearch.kt   Carátulas de internet: iTunes Search API (hasta 3000 px) y Deezer (1000 px)
+  ui/sheets/CoverSheet.kt  Hoja "Carátula de internet" (cuadrícula, todo el álbum o las seleccionadas)
+  ui/sheets/LyricsProvidersSheet.kt  Hoja "Elegir proveedor de letras" (busca en todos a la vez)
   ui/player/LyricsView     Letra en el lugar de la carátula; la línea actual se ilumina
   widget/                  Widget 4×1 (RemoteViews): PlayerWidget, WidgetUpdater, WidgetSync
   audio/AudioAnalyzer.kt   Copia en mono del audio (AnalyzerTap, después del ecualizador) para el visualizador
@@ -118,9 +122,18 @@ abrir álbum / artista / carpeta (pone `libraryTarget`: `BismoRoot` va a la Bibl
 reproductor, `LibraryScreen` abre el detalle), información de la canción (`Sheet.TrackInfo`),
 quitar de la biblioteca y borrar.
 
-**Letras de internet (LRCLIB)**: permiso INTERNET solo para esto. `PlaybackService.announce` llama
+**Letras de internet**: permiso INTERNET para esto y para las carátulas. `PlaybackService.announce` llama
 `lyrics.autoFetch(id)` al cambiar de canción; `fetchOnline` busca solo si no hay letra y el ajuste
-`onlineLyrics` está encendido (Ajustes → Letras). Guarda en `filesDir/lyrics_online/`: `<id>.lrc`,
+`onlineLyrics` está encendido (Ajustes → Letras), proveedor por proveedor en `LyricsRepository.AUTO_ORDER`
+(SimpMusic → LRCLIB → Musixmatch → NetEase → KuGou → QQ Music): gana la primera sincronizada; si solo
+hay sin tiempos, la primera que haya; "instrumental" solo se cree de LRCLIB/SimpMusic. El usuario
+eligió incluir las APIs privadas (Musixmatch, NetEase, KuGou, QQ) sabiendo que pueden romperse; Deezer
+(pide sesión), BetterLyrics (bloquea otras apps), YouLyPlus, lrc.red, YouTube y Genius NO se usan.
+SimpMusic busca por el id del video: `LyricsRepository.videoIdOf` lo saca como texto del principio/final
+del archivo (yt-dlp `--embed-metadata`, que usa Bruma, guarda el enlace en el comentario y en "purl").
+`Sheet.LyricsProviders` (⋯ → "Elegir proveedor de letras") busca en todos a la vez y deja elegir;
+`<id>.from` guarda el proveedor (`Lyrics.provider`; sin archivo = LRCLIB, como las de antes).
+`LyricsSources.tidy` quita créditos (作词/作曲/Composer: …) y la línea "Artista - Título". Probado con kotlinc. Guarda en `filesDir/lyrics_online/`: `<id>.lrc`,
 `<id>.instrumental` o `<id>.none` (no encontrada: no se repite en 7 días; "Buscar en internet" en
 la vista de letra o en el menú ⋯ fuerza la búsqueda). Es la última fuente (gana lo pegado, los .lrc
 y lo incluido). `Lrclib.clean` quita "(Official Video)", "[Letra]", "VEVO", " - Topic" y separa
@@ -128,7 +141,12 @@ y lo incluido). `Lrclib.clean` quita "(Official Video)", "[Letra]", "VEVO", " - 
 Desfase por canción en `filesDir/lyrics_offsets.tsv` (+ = la letra sale después): `LyricsView` y
 `LyricPeek` usan posición − desfase. Desde este equipo no se puede llegar a lrclib.net: probar en el celular.
 
-**Carátulas propias** (`CustomCovers` en `TrackArt.kt`): `filesDir/covers/<id>.jpg` (≤1600 px),
+**Carátula de internet** (`Sheet.CoverSearch`: ⋯ de la canción o del reproductor y "Carátula" en la barra
+de selección): busca "artista título" limpio (se puede editar, sirve sin etiquetas) en iTunes y Deezer a la
+vez, intercaladas. iTunes: la miniatura "100x100bb" → "100000x100000-999" da la original (si falla,
+3000 y 1400). `CustomCovers.setBytes` guarda el JPEG tal cual si mide ≤3000 px (si no, lo reduce a 3000,
+calidad 95) en una o varias canciones; con una canción de álbum real, interruptor "Usarla en todo el álbum".
+**Carátulas propias** (`CustomCovers` en `TrackArt.kt`): `filesDir/covers/<id>.jpg` (≤1600 px elegidas del teléfono),
 ganan en `ArtLoader.load`; `trackArtUri` añade `v=<fecha>` para que Coil no reutilice la vieja, y
 el reproductor arma la carátula con `track.artUri()` (escucha `CustomCovers.changes`).
 **Quitar de la biblioteca**: `library.hide(ids)` guarda los ids en `hiddenTracks` (DataStore) y los
@@ -275,7 +293,10 @@ Reglas:
 **Orden y visualizador**
 - Canciones: el botón "Aleatorio" se cambió por un menú (`SortButton`). "Mezclar la lista"
   reordena la lista misma con una semilla guardada (`shuffleSeed`), y "Reproducir" la toca
-  en ese orden con el modo aleatorio del reproductor apagado. Las demás listas siguen igual
+  en ese orden con el modo aleatorio del reproductor apagado. Las demás listas siguen igual.
+  Si lo que suena salió de Canciones (`play(..., songsTab = true)`), al cambiar el orden o mezclar
+  la cola sigue el orden nuevo sin cortar la canción (`PlayerConnection.followSongOrder`: quita todo
+  menos la actual y pone lo demás alrededor; respeta las quitadas de la cola)
 - Visualizador sin permiso de micrófono: `AnalyzerTap` copia el audio dentro de ExoPlayer.
   El audio suena ~280 ms después de procesarse (`AudioAnalyzer.LATENCY_MS`); `Spectrum`
   mueve un "cabezal" a ritmo real y lo corrige hacia ese punto para que se vea suave.

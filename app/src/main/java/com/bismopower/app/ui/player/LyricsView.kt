@@ -126,7 +126,7 @@ fun LyricsView(
                                 searching = false
                                 when (result) {
                                     is Lrclib.Result.Found, Lrclib.Result.Instrumental -> Unit
-                                    Lrclib.Result.NotFound -> context.toast("LRCLIB no tiene la letra de esta canción")
+                                    Lrclib.Result.NotFound -> context.toast("Ningún proveedor tiene la letra. Prueba en ⋯ → Elegir proveedor de letras")
                                     Lrclib.Result.Failed -> context.toast("No se pudo conectar. Revisa el internet")
                                     null -> Unit
                                 }
@@ -295,7 +295,7 @@ private fun NoLyrics(
                 Icon(BI.Search, null, tint = ink.text, modifier = Modifier.size(17.dp))
             }
             Spacer(Modifier.width(8.dp))
-            Text(if (searching) "Buscando…" else "Buscar en internet (LRCLIB)", style = T.label, color = ink.text)
+            Text(if (searching) "Buscando…" else "Buscar en internet", style = T.label, color = ink.text)
         }
         Spacer(Modifier.height(6.dp))
         Text(
