@@ -35,6 +35,8 @@ data class AppSettings(
     val shuffleSeed: Long = 0,
     /** Qué se ve en el centro del reproductor: COVER, LYRICS o VIZ (visualizador). */
     val playerView: String = "COVER",
+    /** Diseño del reproductor: PORTADA (carátula completa arriba) o CLASSIC (carátula al centro). */
+    val playerStyle: String = "PORTADA",
     val vizStyle: String = "HALO",
     val vizPalette: String = "ARTWORK",
     /** Paleta "Mi color": tono de 0 a 360 e intensidad de 0 (blanco) a 1 (color puro). */
@@ -81,6 +83,7 @@ class SettingsRepository(
         val SONG_SORT = stringPreferencesKey("song_sort")
         val SHUFFLE_SEED = longPreferencesKey("shuffle_seed")
         val PLAYER_VIEW = stringPreferencesKey("player_view")
+        val PLAYER_STYLE = stringPreferencesKey("player_style")
         val VIZ_STYLE = stringPreferencesKey("viz_style")
         val VIZ_PALETTE = stringPreferencesKey("viz_palette")
         val VIZ_CUSTOM_HUE = floatPreferencesKey("viz_custom_hue")
@@ -112,6 +115,7 @@ class SettingsRepository(
                 songSort = p[SONG_SORT] ?: d.songSort,
                 shuffleSeed = p[SHUFFLE_SEED] ?: d.shuffleSeed,
                 playerView = p[PLAYER_VIEW] ?: d.playerView,
+                playerStyle = p[PLAYER_STYLE] ?: d.playerStyle,
                 vizStyle = p[VIZ_STYLE] ?: d.vizStyle,
                 vizPalette = p[VIZ_PALETTE] ?: d.vizPalette,
                 vizCustomHue = p[VIZ_CUSTOM_HUE] ?: d.vizCustomHue,

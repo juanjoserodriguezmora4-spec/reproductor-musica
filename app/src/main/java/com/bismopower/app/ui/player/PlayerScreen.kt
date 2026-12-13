@@ -1,6 +1,22 @@
 package com.bismopower.app.ui.player
 
 import androidx.activity.compose.BackHandler
+import com.bismopower.app.library.Lyrics
+import com.bismopower.app.library.AudioQuality
+import com.bismopower.app.library.AudioFormat
+import com.bismopower.app.data.db.TrackEntity
+import com.bismopower.app.audio.OutputInfo
+import androidx.media3.common.C
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -146,6 +162,11 @@ fun PlayerScreen(
             appSettings?.vizCustomHue ?: VizPalette.DEFAULT_HUE,
             appSettings?.vizCustomSat ?: VizPalette.DEFAULT_SAT,
         )
+    // Diseño del reproductor (menú ⋯ → "Diseño del reproductor").
+    val style = appSettings?.playerStyle ?: "PORTADA"
+    // La canción que suena tal como está en la biblioteca (formato, calidad, álbum, carpeta).
+    val tracks by app.library.tracks.collectAsStateWithLifecycle(initialValue = emptyList())
+    val track = remember(tracks, s.currentId) { tracks.firstOrNull { it.id == s.currentId } }
     fun setView(mode: String) {
         app.appScope.launch { app.settings.set(SettingsRepository.PLAYER_VIEW, mode) }
     }
@@ -185,6 +206,60 @@ fun PlayerScreen(
 
             PlayerBackdrop(s.artwork, colors)
 
+            if (style == "PORTADA" && s.currentId != null) {
+                val vizSlot: @Composable (Modifier) -> Unit = { m ->
+                    VisualizerView(
+                        artwork = s.artwork,
+                        artKey = s.artKey,
+                        isPlaying = s.isPlaying,
+                        style = vizStyle,
+                        colors = vizColors,
+                        onStyle = { st -> app.appScope.launch { app.settings.set(SettingsRepository.VIZ_STYLE, st.id) } },
+                        onTap = { player.toggle() },
+                        onOpenSettings = { sheets.open(Sheet.Visualizer(colors.accent)) },
+                        modifier = m,
+                        notes = noteLook,
+                        noteA4 = appSettings?.noteA4 ?: 440f,
+                    )
+                }
+                val lyricsSlot: @Composable (Modifier) -> Unit = { m ->
+                    LyricsView(
+                        trackId = s.currentId,
+                        positionMs = position,
+                        accent = colors.accent,
+                        onSeek = { ms ->
+                            player.seek(ms)
+                            position = ms
+                        },
+                        onEdit = { s.currentId?.let { id -> sheets.open(Sheet.Lyrics(id, s.title, s.artist)) } },
+                        modifier = m,
+                    )
+                }
+                val id = s.currentId
+                PortadaPlayer(
+                    s = s,
+                    player = player,
+                    colors = colors,
+                    track = track,
+                    view = view,
+                    onView = { setView(it) },
+                    positionMs = position,
+                    onSeek = { ms ->
+                        player.seek(ms)
+                        position = ms
+                    },
+                    favorite = id != null && id in favs,
+                    onFavorite = { if (id != null) app.appScope.launch { app.playlists.toggleFavorite(id) } },
+                    onMenu = { track?.let { sheets.open(Sheet.PlayerMenu(it)) } },
+                    onClose = onClose,
+                    closeDrag = closeDrag,
+                    closeEnd = closeEnd,
+                    onQueue = { queueOpen = true },
+                    onOpenEqualizer = onOpenEqualizer,
+                    viz = vizSlot,
+                    lyrics = lyricsSlot,
+                )
+            } else {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -309,6 +384,7 @@ fun PlayerScreen(
                     onEqualizer = onOpenEqualizer,
                 )
                 Spacer(Modifier.height(8.dp))
+            }
             }
 
             AnimatedVisibility(
@@ -473,6 +549,9 @@ private fun SwipeArtwork(
     onDragDownEnd: () -> Unit,
     onSwipeUp: () -> Unit,
     modifier: Modifier = Modifier,
+    corner: Dp = 18.dp,
+    shadow: Boolean = true,
+    shrinkWhenPaused: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val s by rememberUpdatedState(state)
@@ -511,7 +590,7 @@ private fun SwipeArtwork(
 
         // Pausa: la carátula se encoge un poco; al reproducir vuelve con un rebote suave.
         val pausedScale by animateFloatAsState(
-            if (state.isPlaying) 1f else 0.88f,
+            if (state.isPlaying || !shrinkWhenPaused) 1f else 0.88f,
             spring(dampingRatio = 0.55f, stiffness = 260f),
             label = "pausedScale",
         )
@@ -640,14 +719,20 @@ private fun SwipeArtwork(
                         scaleX = sc
                         scaleY = sc
                         alpha = 1f - progress * 0.6f
-                    }.shadow(
-                        if (LocalPlayerInk.current.dark) 24.dp else 16.dp,
-                        RoundedCornerShape(18.dp),
-                        ambientColor = Color.Black,
-                        spotColor = Color.Black,
+                    }.then(
+                        if (shadow) {
+                            Modifier.shadow(
+                                if (LocalPlayerInk.current.dark) 24.dp else 16.dp,
+                                RoundedCornerShape(corner),
+                                ambientColor = Color.Black,
+                                spotColor = Color.Black,
+                            )
+                        } else {
+                            Modifier
+                        },
                     ),
             ) {
-                Thumb(state.artwork, state.artKey, Modifier.fillMaxSize(), corner = 18.dp, icon = BI.Music)
+                Thumb(state.artwork, state.artKey, Modifier.fillMaxSize(), corner = corner, icon = BI.Music)
             }
 
             val icon = flashIcon
@@ -892,3 +977,467 @@ private fun RoundIcon(
         Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
     }
 }
+
+// ---------------------------------------------------------------- diseño "Portada"
+
+/**
+ * Diseño "Portada": la carátula completa de borde a borde arriba (detrás de la barra de estado),
+ * que se funde con el fondo desenfocado; encima, la línea de formato. Debajo: título con
+ * favorita y ⋯, la línea de la letra que suena, una barra de progreso delgada con la calidad,
+ * los controles y una fila con letra, visualizador, salida, ecualizador y cola. Sin barra de
+ * volumen. Los gestos de la carátula son los mismos del diseño clásico.
+ * La letra y el visualizador ocupan el lugar de la carátula.
+ */
+@Composable
+private fun PortadaPlayer(
+    s: PlayerUiState,
+    player: PlayerConnection,
+    colors: PlayerColors,
+    track: TrackEntity?,
+    view: String,
+    onView: (String) -> Unit,
+    positionMs: Long,
+    onSeek: (Long) -> Unit,
+    favorite: Boolean,
+    onFavorite: () -> Unit,
+    onMenu: () -> Unit,
+    onClose: () -> Unit,
+    closeDrag: (Float) -> Unit,
+    closeEnd: () -> Unit,
+    onQueue: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    viz: @Composable (Modifier) -> Unit,
+    lyrics: @Composable (Modifier) -> Unit,
+) {
+    val ink = LocalPlayerInk.current
+    val app = LocalContext.current.container
+    val out by app.audioEffects.output.collectAsStateWithLifecycle()
+    val route by app.outputs.route.collectAsStateWithLifecycle()
+    val tint = lerp(ink.text, colors.accent, 0.3f)
+    val onCover = view == "COVER"
+    // Sobre la carátula el texto va blanco con sombra; sobre la letra o el visualizador, el del tema.
+    val topInk = if (onCover) Color.White else ink.text
+    val shadowed = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1f), 6f)
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val coverH = minOf(maxWidth, maxHeight * 0.5f)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .draggable(
+                    orientation = Orientation.Vertical,
+                    state = rememberDraggableState { d -> closeDrag(d) },
+                    onDragStopped = { velocity -> if (velocity > 2400f) onClose() else closeEnd() },
+                ),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(coverH),
+            ) {
+                Crossfade(view, animationSpec = tween(260), label = "portada") { mode ->
+                    when (mode) {
+                        "VIZ" -> viz(Modifier.fillMaxSize().statusBarsPadding().padding(top = 40.dp, start = 12.dp, end = 12.dp))
+                        "LYRICS" -> lyrics(Modifier.fillMaxSize().statusBarsPadding().padding(top = 40.dp, start = 20.dp, end = 20.dp))
+                        else ->
+                            // La carátula se desvanece en su último 40 % hacia el fondo desenfocado.
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                    .drawWithContent {
+                                        drawContent()
+                                        drawRect(
+                                            Brush.verticalGradient(0.6f to Color.Black, 1f to Color.Transparent),
+                                            blendMode = BlendMode.DstIn,
+                                        )
+                                    },
+                            ) {
+                                SwipeArtwork(
+                                    state = s,
+                                    player = player,
+                                    onDragDown = closeDrag,
+                                    onDragDownEnd = closeEnd,
+                                    onSwipeUp = onQueue,
+                                    modifier = Modifier.fillMaxSize(),
+                                    corner = 0.dp,
+                                    shadow = false,
+                                    shrinkWhenPaused = false,
+                                )
+                            }
+                    }
+                }
+                if (onCover) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.4f), Color.Transparent))),
+                    )
+                }
+                // Arriba: la rayita (tocarla cierra) y de dónde suena.
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 96.dp, height = 22.dp)
+                            .clickable(onClickLabel = "Cerrar reproductor") { onClose() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(width = 38.dp, height = 4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(topInk.copy(alpha = 0.75f)),
+                        )
+                    }
+                    if (s.album.isNotBlank()) {
+                        Text(
+                            "Reproduciendo · ${s.album}",
+                            style = T.small.copy(fontSize = 12.5.sp, shadow = if (onCover) shadowed else null),
+                            color = topInk.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 40.dp),
+                        )
+                    }
+                }
+                if (onCover) {
+                    val line = formatLine(track, out)
+                    if (line.isNotEmpty()) {
+                        Text(
+                            line,
+                            style = T.tiny.copy(fontSize = 11.5.sp, shadow = shadowed),
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 10.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp),
+            ) {
+                Spacer(Modifier.height(10.dp))
+                PortadaTitle(s, tint, favorite, onFavorite, onMenu)
+                Spacer(Modifier.weight(0.7f))
+                LyricPeek(
+                    trackId = s.currentId,
+                    positionMs = positionMs,
+                    accent = colors.accent,
+                    color = tint.copy(alpha = 0.75f),
+                    onOpen = { onView(if (view == "LYRICS") "COVER" else "LYRICS") },
+                )
+                Spacer(Modifier.height(10.dp))
+                LineSeekBar(
+                    positionMs = positionMs,
+                    durationMs = s.durationMs,
+                    color = tint,
+                    badge = qualityText(track),
+                    onSeek = onSeek,
+                )
+                Spacer(Modifier.weight(1f))
+                PortadaControls(s, player, colors.accent)
+                Spacer(Modifier.weight(1f))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ToggleIcon(BI.Lyrics, if (view == "LYRICS") "Ver la carátula" else "Ver la letra", view == "LYRICS", colors.accent) {
+                        onView(if (view == "LYRICS") "COVER" else "LYRICS")
+                    }
+                    ToggleIcon(BI.Wave, if (view == "VIZ") "Ver la carátula" else "Ver el visualizador", view == "VIZ", colors.accent) {
+                        onView(if (view == "VIZ") "COVER" else "VIZ")
+                    }
+                    ToggleIcon(BI.Headphones, "Salida de audio y calidad", false, colors.accent, onOpenEqualizer)
+                    ToggleIcon(BI.Sliders, "Ecualizador", false, colors.accent, onOpenEqualizer)
+                    ToggleIcon(BI.Queue, "Abrir la cola", false, colors.accent, onQueue)
+                }
+                val outText =
+                    listOfNotNull(
+                        route.ifBlank { null },
+                        out?.let { o ->
+                            fmtKhz(o.sampleRate) + if (o.outEncoding == C.ENCODING_PCM_FLOAT) " float" else " · 16 bits"
+                        },
+                    ).joinToString(" · ")
+                if (outText.isNotEmpty()) {
+                    Text(
+                        outText,
+                        style = T.small.copy(fontSize = 12.5.sp),
+                        color = ink.text.copy(alpha = 0.6f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+/** Título y artista a la izquierda; favorita y ⋯ en botones redondos a la derecha. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PortadaTitle(
+    s: PlayerUiState,
+    tint: Color,
+    favorite: Boolean,
+    onFavorite: () -> Unit,
+    onMenu: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        AnimatedContent(
+            targetState = Triple(s.currentId, s.title, s.artist),
+            transitionSpec = {
+                (fadeIn(tween(260, delayMillis = 90)) + slideInVertically(tween(260, delayMillis = 90)) { it / 3 }) togetherWith
+                    fadeOut(tween(120))
+            },
+            label = "portadaTitle",
+            modifier = Modifier.weight(1f),
+        ) { (_, title, artist) ->
+            Column {
+                Text(
+                    title,
+                    style = T.big.copy(fontSize = 25.sp),
+                    color = tint,
+                    maxLines = 1,
+                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                )
+                Text(
+                    artist,
+                    style = T.body.copy(fontSize = 19.sp, lineHeight = 24.sp),
+                    color = tint.copy(alpha = 0.65f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        CircleIcon(if (favorite) BI.HeartFill else BI.Heart, if (favorite) "Quitar de favoritas" else "Añadir a favoritas", tint, onFavorite)
+        Spacer(Modifier.width(10.dp))
+        CircleIcon(BI.More, "Más opciones", tint, onMenu)
+    }
+}
+
+@Composable
+private fun CircleIcon(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    HoldButton(
+        icon = null,
+        description = description,
+        size = 44.dp,
+        background = LocalPlayerInk.current.chip,
+        onTap = onClick,
+        onHoldStep = null,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(21.dp))
+    }
+}
+
+/** Anterior, reproducir/pausar y siguiente grandes y sin círculo; aleatorio y repetir suaves a los lados. */
+@Composable
+private fun PortadaControls(
+    s: PlayerUiState,
+    player: PlayerConnection,
+    accent: Color,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ToggleIcon(BI.Shuffle, if (s.shuffle) "Aleatorio activado" else "Aleatorio desactivado", s.shuffle, accent) { player.setShuffle(!s.shuffle) }
+        HoldButton(null, "Anterior (mantén para retroceder)", onTap = { player.previous() }, onHoldStep = { player.seekBy(-5_000) }, size = 64.dp) {
+            Icon(BI.Prev, null, tint = accent.copy(alpha = 0.75f), modifier = Modifier.size(34.dp))
+        }
+        HoldButton(null, if (s.isPlaying) "Pausar" else "Reproducir", onTap = { player.toggle() }, onHoldStep = null, size = 84.dp) {
+            AnimatedContent(
+                targetState = s.isPlaying,
+                transitionSpec = {
+                    (scaleIn(tween(200), initialScale = 0.5f) + fadeIn(tween(200))) togetherWith
+                        (scaleOut(tween(150), targetScale = 0.5f) + fadeOut(tween(150)))
+                },
+                label = "portadaPlay",
+            ) { playing ->
+                Icon(if (playing) BI.Pause else BI.Play, null, tint = accent, modifier = Modifier.size(54.dp))
+            }
+        }
+        HoldButton(null, "Siguiente (mantén para adelantar)", onTap = { player.next() }, onHoldStep = { player.seekBy(5_000) }, size = 64.dp) {
+            Icon(BI.Next, null, tint = accent, modifier = Modifier.size(34.dp))
+        }
+        ToggleIcon(
+            if (s.repeat == Player.REPEAT_MODE_ONE) BI.RepeatOne else BI.Repeat,
+            when (s.repeat) {
+                Player.REPEAT_MODE_ONE -> "Repetir una"
+                Player.REPEAT_MODE_ALL -> "Repetir todas"
+                else -> "Sin repetición"
+            },
+            s.repeat != Player.REPEAT_MODE_OFF,
+            accent,
+        ) { player.cycleRepeat() }
+    }
+}
+
+/**
+ * Barra de progreso delgada: tocar o arrastrar salta a ese punto (mientras se arrastra crece un
+ * poco y los tiempos muestran a dónde va). En medio de los tiempos va la calidad de la canción.
+ */
+@Composable
+private fun LineSeekBar(
+    positionMs: Long,
+    durationMs: Long,
+    color: Color,
+    badge: String,
+    onSeek: (Long) -> Unit,
+) {
+    val ink = LocalPlayerInk.current
+    val dur = durationMs.coerceAtLeast(1L)
+    val seek by rememberUpdatedState(onSeek)
+    val total by rememberUpdatedState(dur)
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val shown = drag ?: (positionMs.toFloat() / dur).coerceIn(0f, 1f)
+    val trackColor = ink.text.copy(alpha = 0.18f)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { o -> seek(((o.x / size.width).coerceIn(0f, 1f) * total).toLong()) }
+            }.pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { o -> drag = (o.x / size.width).coerceIn(0f, 1f) },
+                    onDragEnd = {
+                        drag?.let { f -> seek((f * total).toLong()) }
+                        drag = null
+                    },
+                    onDragCancel = { drag = null },
+                ) { change, _ ->
+                    change.consume()
+                    drag = (change.position.x / size.width).coerceIn(0f, 1f)
+                }
+            }.drawBehind {
+                val y = size.height / 2f
+                val thick = if (drag != null) 7.dp.toPx() else 4.dp.toPx()
+                drawLine(trackColor, Offset(0f, y), Offset(size.width, y), thick, StrokeCap.Round)
+                drawLine(color, Offset(0f, y), Offset(size.width * shown, y), thick, StrokeCap.Round)
+                drawCircle(color, if (drag != null) 8.dp.toPx() else 6.dp.toPx(), Offset(size.width * shown, y))
+            },
+    )
+    val at = (shown * dur).toLong()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(fmtDuration(at), style = T.small.copy(fontSize = 12.5.sp), color = ink.text.copy(alpha = 0.65f))
+        Row(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (badge.isNotEmpty()) {
+                Icon(BI.Wave, null, tint = ink.text.copy(alpha = 0.65f), modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(badge, style = T.small.copy(fontSize = 12.5.sp), color = ink.text.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text("−" + fmtDuration((dur - at).coerceAtLeast(0L)), style = T.small.copy(fontSize = 12.5.sp), color = ink.text.copy(alpha = 0.65f))
+    }
+}
+
+/**
+ * La línea de la letra que suena ahora, con una notita. Antes de la primera línea y en las partes
+ * sin letra dice "Por ahora, solo el ritmo". Tocarla abre la letra completa.
+ */
+@Composable
+private fun LyricPeek(
+    trackId: Long?,
+    positionMs: Long,
+    accent: Color,
+    color: Color,
+    onOpen: () -> Unit,
+) {
+    val repo = LocalContext.current.container.lyrics
+    val changes by repo.changes.collectAsStateWithLifecycle()
+    val lyrics by produceState<Lyrics?>(null, trackId, changes) { value = trackId?.let { repo.forTrack(it) } }
+    val l = lyrics
+    val text =
+        when {
+            l == null -> "Sin letra · toca para añadirla"
+            !l.synced -> l.lines.firstOrNull { it.text.isNotBlank() }?.text?.trim() ?: "Ver la letra"
+            else -> {
+                val i = l.lines.indexOfLast { it.timeMs <= positionMs }
+                l.lines.getOrNull(i)?.text?.trim().orEmpty().ifEmpty { "Por ahora, solo el ritmo" }
+            }
+        }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClickLabel = "Ver la letra") { onOpen() }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(BI.Music, null, tint = accent, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(8.dp))
+        AnimatedContent(
+            targetState = text,
+            transitionSpec = { (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 2 }) togetherWith fadeOut(tween(120)) },
+            label = "lyricPeek",
+            modifier = Modifier.weight(1f, fill = false),
+        ) { line ->
+            Text(line, style = T.body.copy(fontSize = 17.sp, lineHeight = 22.sp), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(BI.Chevron, null, tint = color.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
+    }
+}
+
+/** "FLAC · 24 bits · 96 kHz · 3294 kbps · Estéreo" con lo que se sepa de la canción que suena. */
+private fun formatLine(
+    track: TrackEntity?,
+    out: OutputInfo?,
+): String {
+    val parts = ArrayList<String>()
+    track?.format?.takeIf { it.isNotBlank() }?.let { parts += it }
+    if ((track?.bits ?: 0) > 0) parts += "${track?.bits} bits"
+    val rate = track?.sampleRate?.takeIf { it > 0 } ?: out?.sampleRate ?: 0
+    if (rate > 0) parts += fmtKhz(rate)
+    if ((track?.bitrate ?: 0) > 0) parts += "${track?.bitrate} kbps"
+    when (out?.channels) {
+        1 -> parts += "Mono"
+        2 -> parts += "Estéreo"
+        null -> Unit
+        else -> parts += "${out?.channels} canales"
+    }
+    return parts.joinToString(" · ")
+}
+
+/** Lo que va entre los tiempos: la calidad en palabras (nada para las normales). */
+private fun qualityText(track: TrackEntity?): String {
+    if (track == null) return ""
+    return when (AudioFormat.quality(track.format, track.bitrate, track.bits, track.sampleRate)) {
+        AudioQuality.HIRES -> "Audio sin pérdida de alta resolución"
+        AudioQuality.SQ -> "Audio sin pérdida"
+        AudioQuality.HQ -> "Alta calidad"
+        AudioQuality.NONE -> ""
+    }
+}
+
+private fun fmtKhz(hz: Int): String =
+    if (hz % 1000 == 0) "${hz / 1000} kHz" else String.format(java.util.Locale.US, "%.1f kHz", hz / 1000f).replace('.', ',')

@@ -8,6 +8,8 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.bismopower.app.audio.AudioEffects
 import com.bismopower.app.audio.OutputMonitor
+import com.bismopower.app.ui.library.LibraryTarget
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.bismopower.app.data.EqRepository
 import com.bismopower.app.data.SettingsRepository
 import com.bismopower.app.data.db.BismoDatabase
@@ -65,6 +67,9 @@ class AppContainer(
 
     /** Temporizador para dormir. */
     val sleepTimer = SleepTimer(appScope, player)
+
+    /** Algo de la Biblioteca que hay que abrir (álbum, artista o carpeta), pedido desde el reproductor. */
+    val libraryTarget = MutableStateFlow<LibraryTarget?>(null)
 
     /** Si hay un DAC USB conectado (para el aviso de la tarjeta "Calidad"). */
     val outputs = OutputMonitor(app)

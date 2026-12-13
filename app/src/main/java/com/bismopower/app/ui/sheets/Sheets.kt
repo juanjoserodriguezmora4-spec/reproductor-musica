@@ -113,6 +113,9 @@ import com.bismopower.app.ui.player.visualizer.isSharp
 import com.bismopower.app.ui.player.visualizer.noteColors
 import com.bismopower.app.ui.player.visualizer.parseNoteHues
 import com.bismopower.app.ui.player.visualizer.presetHues
+import com.bismopower.app.ui.library.LibraryTarget
+import com.bismopower.app.library.AudioFormat
+import com.bismopower.app.ui.common.fmtDuration
 import com.bismopower.app.ui.theme.LocalBismo
 import com.bismopower.app.ui.theme.T
 import kotlinx.coroutines.delay
@@ -166,6 +169,16 @@ sealed interface Sheet {
         val trackId: Long,
         val title: String,
         val artist: String,
+    ) : Sheet
+
+    /** Menú ⋯ del reproductor: la canción que suena, el diseño del reproductor e ir al álbum/artista/carpeta. */
+    data class PlayerMenu(
+        val track: TrackEntity,
+    ) : Sheet
+
+    /** Datos de una canción: etiquetas, formato, calidad y dónde está guardada. */
+    data class TrackInfo(
+        val track: TrackEntity,
     ) : Sheet
 
     /** Estilo y color del visualizador. [accent] es el color de la canción (para la paleta "Carátula"). */
@@ -258,6 +271,8 @@ fun SheetHost(controller: SheetController) {
                             is Sheet.MoveToAlbum -> MoveToAlbumSheet(sheet, controller)
                             is Sheet.AddToAlbum -> AddToAlbumSheet(sheet, controller)
                             is Sheet.Lyrics -> LyricsSheet(sheet, controller)
+                            is Sheet.PlayerMenu -> PlayerMenuSheet(sheet, controller)
+                            is Sheet.TrackInfo -> TrackInfoSheet(sheet)
                             null -> Unit
                         }
                     }
@@ -315,6 +330,106 @@ private fun ColumnScope.TrackMenu(
     SheetRow(BI.Trash, "Borrar del teléfono", danger = true) {
         controller.close()
         deleter.request(listOf(t))
+    }
+}
+
+// ---------------------------------------------------------------- menú del reproductor
+
+/**
+ * Menú ⋯ del reproductor (la canción que suena). Lo que no tiene sentido para la que ya suena
+ * ("reproducir después", "añadir a la cola") no aparece; sí cambiar el diseño del reproductor,
+ * el temporizador e ir a su álbum, artista o carpeta en la Biblioteca.
+ */
+@Composable
+private fun ColumnScope.PlayerMenuSheet(
+    sheet: Sheet.PlayerMenu,
+    controller: SheetController,
+) {
+    val context = LocalContext.current
+    val app = context.container
+    val t = sheet.track
+    val favs by app.playlists.favoriteIds.collectAsState(initial = emptySet())
+    val fav = t.id in favs
+    val settings by app.settings.flow.collectAsState(initial = null)
+    val portada = (settings?.playerStyle ?: "PORTADA") == "PORTADA"
+
+    Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Thumb(t.artUri(), t.artKey(), Modifier.size(48.dp), corner = 10.dp, icon = BI.Music)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.title, style = T.title, color = LocalBismo.current.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(t.artist, style = T.small, color = LocalBismo.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    SheetRow(BI.Fullscreen, if (portada) "Diseño del reproductor: Portada (cambiar a Clásico)" else "Diseño del reproductor: Clásico (cambiar a Portada)") {
+        app.appScope.launch { app.settings.set(SettingsRepository.PLAYER_STYLE, if (portada) "CLASSIC" else "PORTADA") }
+        controller.close()
+    }
+    SheetRow(if (fav) BI.HeartFill else BI.Heart, if (fav) "Quitar de favoritas" else "Añadir a favoritas", highlight = fav) {
+        app.appScope.launch { app.playlists.toggleFavorite(t.id) }
+    }
+    SheetRow(BI.PlaylistAdd, "Añadir a una lista") { controller.open(Sheet.AddToPlaylist(listOf(t.id))) }
+    SheetRow(BI.Lyrics, "Añadir o editar la letra") { controller.open(Sheet.Lyrics(t.id, t.title, t.artist)) }
+    SheetRow(BI.Timer, "Temporizador") { controller.open(Sheet.SleepTimer) }
+    SheetRow(BI.Disc, "Abrir álbum: ${t.album}") {
+        app.libraryTarget.value = LibraryTarget.Album(t.albumId, t.album, t.artist)
+        controller.close()
+    }
+    SheetRow(BI.User, "Abrir artista: ${t.artist}") {
+        app.libraryTarget.value = LibraryTarget.Artist(t.artist)
+        controller.close()
+    }
+    SheetRow(BI.Folder, "Abrir carpeta: ${java.io.File(t.folder).name.ifBlank { t.folder }}") {
+        app.libraryTarget.value = LibraryTarget.Folder(t.folder)
+        controller.close()
+    }
+    SheetRow(BI.Info, "Información de la canción") { controller.open(Sheet.TrackInfo(t)) }
+    val deleter = LocalDeleter.current
+    SheetRow(BI.Trash, "Borrar del teléfono", danger = true) {
+        controller.close()
+        deleter.request(listOf(t))
+    }
+}
+
+/** Datos de una canción. Lo que no se sabe (por ejemplo los bits de un MP3) no aparece. */
+@Composable
+private fun ColumnScope.TrackInfoSheet(sheet: Sheet.TrackInfo) {
+    val c = LocalBismo.current
+    val app = LocalContext.current.container
+    val t = sheet.track
+    val out by app.audioEffects.output.collectAsState()
+    val playing by app.player.state.collectAsState()
+    // Si es la que suena, lo que entrega el decodificador completa lo que no dice el archivo.
+    val live = out?.takeIf { playing.currentId == t.id }
+    val rate = if (t.sampleRate > 0) t.sampleRate else live?.sampleRate ?: 0
+    val quality = AudioFormat.quality(t.format, t.bitrate, t.bits, t.sampleRate)
+    val rows =
+        buildList {
+            add("Título" to t.title)
+            add("Artista" to t.artist)
+            add("Álbum" to t.album)
+            if (t.trackNumber > 0) add("Pista" to (t.trackNumber % 1000).toString())
+            if (t.year > 0) add("Año" to t.year.toString())
+            add("Duración" to fmtDuration(t.durationMs))
+            if (t.format.isNotBlank()) add("Formato" to t.format)
+            if (t.bits > 0) add("Resolución" to "${t.bits} bits")
+            if (rate > 0) add("Frecuencia" to "%s kHz".format(java.util.Locale.US, if (rate % 1000 == 0) (rate / 1000).toString() else "%.1f".format(java.util.Locale.US, rate / 1000f)).replace('.', ','))
+            if (t.bitrate > 0) add("Tasa de bits" to "${t.bitrate} kbps")
+            if (live != null) add("Canales" to if (live.channels == 1) "Mono" else if (live.channels == 2) "Estéreo" else "${live.channels} canales")
+            if (quality.label.isNotEmpty()) add("Calidad" to quality.label)
+            add("Carpeta" to t.folder)
+            if (t.dateAdded > 0) {
+                add("Añadida" to java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(t.dateAdded * 1000)))
+            }
+        }
+    SheetTitle("Información de la canción")
+    Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+        rows.forEach { (k, v) ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 7.dp)) {
+                Text(k, style = T.small, color = c.muted, modifier = Modifier.width(110.dp))
+                Text(v, style = T.body, color = c.text, modifier = Modifier.weight(1f))
+            }
+        }
     }
 }
 

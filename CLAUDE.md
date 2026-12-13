@@ -68,7 +68,8 @@ app/src/main/java/com/bismopower/app/
   ui/common/Bars.kt        Barra inferior flotante y mini reproductor
   ui/common/Icons.kt       Íconos de línea (los mismos de Bruma + extras de música)
   ui/BismoRoot.kt          Pestañas, capa de Haze, hoja del reproductor
-  ui/player/PlayerScreen   Reproductor a pantalla completa con gestos (ver abajo)
+  ui/player/PlayerScreen   Reproductor a pantalla completa con gestos (ver abajo); diseños Portada y Clásico
+  ui/library/LibraryTarget Pedido para abrir un álbum/artista/carpeta desde el reproductor (AppContainer.libraryTarget)
   ui/player/WaveSeekBar    Barra de progreso en forma de onda
   ui/player/QueueSheet     Cola que sube encima del reproductor
   ui/player/PlayerColors   Acento y brillos sacados de la carátula (Palette)
@@ -93,6 +94,26 @@ una bola (negra → blanca) en el centro. Línea y Barras usan velo blanco sobre
 miniaturas de `Sheet.Visualizer` usan lo mismo. El usuario aprobó esto con vistas previas.
 Ecualizador en claro: visor casi blanco (`inkFor`), texto y rejilla con `c.text` (`fgFor`),
 acento oscurecido si es muy claro (`glowFor`) y tapas de los faders blancas con borde fino.
+
+**Diseño "Portada"** (por defecto; `AppSettings.playerStyle` = PORTADA o CLASSIC, se cambia en el
+menú ⋯ → "Diseño del reproductor"). Pedido por el usuario a partir de ReChord (GPL-3.0: solo la
+idea, código propio). La carátula completa de borde a borde arriba (detrás de la barra de estado,
+alto = mín(ancho, 50 % de la pantalla)), que se desvanece en su último 40 % (`DstIn` en una capa
+`Offscreen`) hacia el fondo desenfocado de siempre (`PlayerBackdrop`). Encima: rayita (tocar =
+cerrar) y "Reproduciendo · álbum"; abajo de la carátula la línea de formato (`formatLine`: formato,
+bits, kHz, kbps, estéreo; lo que falte se completa con `AudioEffects.output`). Debajo: título y
+artista con el tono de la canción (`lerp(texto, acento, 0,3)`), favorita y ⋯ (`Sheet.PlayerMenu`)
+en botones redondos; la línea de la letra que suena (`LyricPeek`; "Por ahora, solo el ritmo" sin
+letra en ese momento; tocar abre la letra); barra delgada (`LineSeekBar`) con la calidad entre los
+tiempos; controles sin círculo (aleatorio y repetir a los lados); fila de abajo: letra,
+visualizador, salida, ecualizador, cola, y el nombre de la salida (`OutputMonitor.route`) con kHz y
+bits. SIN barra de volumen (el usuario la pidió quitar). La letra y el visualizador ocupan el lugar
+de la carátula. Sin carátula animada: los "meseros que caminan" de ReChord son videos de Apple
+Music/Spotify sacados con sus APIs privadas; el usuario vio una prueba 3D con IA (MiDaS) y decidió
+no hacer animación.
+`Sheet.PlayerMenu`: diseño, favorita, añadir a lista, letra, temporizador, abrir álbum / artista /
+carpeta (pone `libraryTarget`: `BismoRoot` va a la Biblioteca y cierra el reproductor,
+`LibraryScreen` abre el detalle), información de la canción (`Sheet.TrackInfo`) y borrar.
 
 | Dónde | Gesto | Acción |
 |---|---|---|

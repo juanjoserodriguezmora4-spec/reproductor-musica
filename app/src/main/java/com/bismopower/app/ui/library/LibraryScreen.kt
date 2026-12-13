@@ -155,6 +155,22 @@ fun LibraryScreen(onOpenFolders: () -> Unit = {}) {
     }
     BackHandler(enabled = detail != null) { detail = null }
 
+    // Pedido desde el reproductor ("Abrir álbum", "Abrir artista", "Abrir carpeta").
+    LaunchedEffect(Unit) {
+        app.libraryTarget.collect { target ->
+            if (target != null) {
+                searching = false
+                detail =
+                    when (target) {
+                        is LibraryTarget.Album -> Detail.Album(target.id, target.title, target.artist)
+                        is LibraryTarget.Artist -> Detail.Artist(target.name)
+                        is LibraryTarget.Folder -> Detail.Folder(target.path)
+                    }
+                app.libraryTarget.value = null
+            }
+        }
+    }
+
     if (!permission.granted) {
         Column(
             Modifier

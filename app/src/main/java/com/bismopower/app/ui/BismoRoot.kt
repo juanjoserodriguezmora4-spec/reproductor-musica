@@ -85,6 +85,15 @@ fun BismoRoot(
     LaunchedEffect(tab) { selection.clear() }
 
     LaunchedEffect(Unit) { app.player.connect() }
+    // "Abrir álbum / artista / carpeta" desde el reproductor: a la Biblioteca (ella lo abre).
+    LaunchedEffect(Unit) {
+        app.libraryTarget.collect { target ->
+            if (target != null) {
+                tab = 0
+                sheetOpen = false
+            }
+        }
+    }
     LaunchedEffect(startRoute) {
         if (startRoute == "player") sheetOpen = true
         if (startRoute != null) onRouteConsumed()

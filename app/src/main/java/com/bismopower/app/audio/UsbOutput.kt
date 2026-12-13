@@ -60,6 +60,10 @@ class OutputMonitor(
     private val _dac = MutableStateFlow<UsbDac?>(null)
     val dac: StateFlow<UsbDac?> = _dac
 
+    private val _route = MutableStateFlow("")
+    /** Por dónde suena la música ahora, en palabras ("Audífonos con cable", "Bluetooth: …"). */
+    val route: StateFlow<String> = _route
+
     init {
         if (am != null) {
             am.registerAudioDeviceCallback(
@@ -76,6 +80,23 @@ class OutputMonitor(
 
     private fun refresh() {
         _dac.value = am?.let { runCatching { usbOutput(it)?.toDac() }.getOrNull() }
+        _route.value = am?.let { runCatching { routeOf(it) }.getOrNull() } ?: ""
+    }
+
+    /**
+     * La salida que Android usa para la música, en el mismo orden en que la elige: Bluetooth,
+     * USB, audífonos con cable y, si no hay nada conectado, el altavoz.
+     */
+    private fun routeOf(am: AudioManager): String {
+        val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        fun find(vararg types: Int) = outs.firstOrNull { it.type in types }
+        find(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)?.let { d ->
+            val name = d.productName?.toString()?.trim().orEmpty()
+            return if (name.isEmpty()) "Bluetooth" else "Bluetooth: $name"
+        }
+        find(AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE)?.let { return it.toDac().name }
+        find(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET)?.let { return "Audífonos con cable" }
+        return "Altavoz del teléfono"
     }
 }
 
