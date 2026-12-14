@@ -57,6 +57,7 @@ class EqRepository(
     private val profilesKey = stringPreferencesKey("profiles")
     private val routesKey = stringPreferencesKey("routes")
     private val autoOutKey = stringPreferencesKey("auto_output")
+    private val capsKey = stringPreferencesKey("dac_caps")
 
     private val _state = MutableStateFlow(EqSettings())
     val state: StateFlow<EqSettings> = _state.asStateFlow()
@@ -67,6 +68,10 @@ class EqRepository(
     /** Salida de audio → nombre del perfil que se usó ahí. */
     private val _routes = MutableStateFlow<Map<String, String>>(emptyMap())
     val routes: StateFlow<Map<String, String>> = _routes.asStateFlow()
+
+    /** "Volumen máximo con DAC": nombre del DAC → porcentaje (50–100). Sin entrada = 100 %. */
+    private val _dacCaps = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val dacCaps: StateFlow<Map<String, Int>> = _dacCaps.asStateFlow()
 
     private val _autoByOutput = MutableStateFlow(false)
     val autoByOutput: StateFlow<Boolean> = _autoByOutput.asStateFlow()
@@ -85,6 +90,14 @@ class EqRepository(
                     ?.mapNotNull { l -> l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { it[0] to it[1] } }
                     ?.toMap() ?: emptyMap()
             _autoByOutput.value = prefs[autoOutKey] == "1"
+            _dacCaps.value =
+                prefs[capsKey]
+                    ?.lines()
+                    ?.mapNotNull { l ->
+                        l.split('\t').takeIf { it.size == 2 && it[0].isNotBlank() }?.let { p ->
+                            p[1].toIntOrNull()?.let { p[0] to it.coerceIn(MIN_DAC_CAP, 100) }
+                        }
+                    }?.toMap() ?: emptyMap()
 
             var s = saved ?: EqSettings()
             if (stored == null) {
@@ -113,7 +126,7 @@ class EqRepository(
                     if (name != _state.value.profile && _profiles.value.any { it.name == name }) select(name, remember = false)
                 }
             }
-            combine(_state, _profiles, _routes, _autoByOutput) { st, pr, ro, au -> Snapshot(st, pr, ro, au) }
+            combine(_state, _profiles, _routes, _autoByOutput, _dacCaps) { st, pr, ro, au, caps -> Snapshot(st, pr, ro, au, caps) }
                 .collectLatest { snap ->
                     delay(400)
                     context.eqStore.edit {
@@ -121,6 +134,7 @@ class EqRepository(
                         it[profilesKey] = snap.profiles.joinToString("\n") { p -> p.encode() }
                         it[routesKey] = snap.routes.entries.joinToString("\n") { (r, n) -> "${r.replace('\t', ' ')}\t$n" }
                         it[autoOutKey] = if (snap.auto) "1" else "0"
+                        it[capsKey] = snap.caps.entries.joinToString("\n") { (d, pct) -> "${d.replace('\t', ' ')}\t$pct" }
                     }
                 }
         }
@@ -131,6 +145,7 @@ class EqRepository(
         val profiles: List<EqProfile>,
         val routes: Map<String, String>,
         val auto: Boolean,
+        val caps: Map<String, Int>,
     )
 
     /** Cambia el estado, lo aplica y copia la curva al perfil activo. */
@@ -152,6 +167,18 @@ class EqRepository(
     fun setAutoPreamp(on: Boolean) = set(_state.value.copy(autoPreamp = on))
 
     fun setHiRes(on: Boolean) = set(_state.value.copy(hiRes = on))
+
+    /** Bit perfect (Android 14+ con DAC USB que lo ofrezca). No toca los demás ajustes: al apagarlo vuelven solos. */
+    fun setBitPerfect(on: Boolean) = set(_state.value.copy(bitPerfect = on))
+
+    /** Volumen máximo para el DAC [dac] (por su nombre), de [MIN_DAC_CAP] a 100 %. */
+    fun setDacCap(
+        dac: String,
+        percent: Int,
+    ) {
+        val p = percent.coerceIn(MIN_DAC_CAP, 100)
+        _dacCaps.value = if (p >= 100) _dacCaps.value - dac else _dacCaps.value + (dac to p)
+    }
 
     fun setNormalize(on: Boolean) = set(_state.value.copy(normalize = on))
 
@@ -342,3 +369,6 @@ class EqRepository(
         return AutoEq.export(p.applyTo(_state.value.copy(compareOff = false)))
     }
 }
+
+/** El "Volumen máximo con DAC" va de este porcentaje a 100 %. */
+const val MIN_DAC_CAP = 50

@@ -48,8 +48,17 @@ class AudioEffects {
     /** Lo fuerte que suena una canción (por id), o null si todavía no se midió. Lo pone AppContainer. */
     @Volatile var loudnessOf: (Long) -> Loudness? = { null }
 
+    /** Bits del archivo de una canción según la biblioteca (0 = no se sabe). Lo pone AppContainer (para bit perfect). */
+    @Volatile var sourceBitsOf: (Long) -> Int = { 0 }
+
     /** La canción que suena, por si ExoPlayer no dice cuál viene en un tramo de audio. La pone el servicio. */
     @Volatile var currentTrackId: Long? = null
+
+    /**
+     * "Volumen máximo con DAC": 1 = sin tope. Lo pone AppContainer solo cuando la música sale por
+     * un DAC USB (cada DAC guarda el suyo). Va en la misma ganancia que el preamp, sin clics.
+     */
+    @Volatile var volumeCap = 1f
 
     /** Lo que la app le manda a Android ahora (frecuencia, bits, camino). Lo pone [BismoAudioSink]. */
     val output = MutableStateFlow<OutputInfo?>(null)
@@ -69,7 +78,7 @@ class AudioEffects {
     fun newChain(analyze: Boolean = true): AudioProcessorChain {
         val read = { settings }
         val processors = ArrayList<AudioProcessor>()
-        processors += ParametricEq(read) { id -> (id ?: currentTrackId)?.let { loudnessOf(it) } }
+        processors += ParametricEq(read, { volumeCap }) { id -> (id ?: currentTrackId)?.let { loudnessOf(it) } }
         processors += SpatialFx(read)
         processors += PeakLimiter(read, if (analyze) ::reportLimiter else null)
         if (analyze) processors += AnalyzerTap(analyzer)
@@ -128,6 +137,7 @@ private fun readFloats(
 @UnstableApi
 class ParametricEq(
     private val settings: () -> EqSettings,
+    private val cap: () -> Float,
     private val loudness: (Long?) -> Loudness?,
 ) : BaseAudioProcessor() {
     private val engine = EqEngine()
@@ -164,7 +174,7 @@ class ParametricEq(
             for (i in 0 until count) floats[i] = shorts[i] * (1f / 32768f)
         }
         if (format.channelCount > 0) {
-            engine.prepare(settings(), trackLoudness, format.sampleRate, format.channelCount)
+            engine.prepare(settings(), trackLoudness, format.sampleRate, format.channelCount, cap())
             engine.process(floats, count)
         }
         val out = replaceOutputBuffer(count * 4)

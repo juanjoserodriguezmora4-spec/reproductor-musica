@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bismopower.app.audio.AutoEq
+import com.bismopower.app.audio.RoutedOutput
 import com.bismopower.app.audio.EqProfile
 import com.bismopower.app.audio.MAX_PROFILES
 import com.bismopower.app.audio.MODE_PARAM
@@ -638,3 +639,109 @@ private fun fmtDb(db: Float): String {
     if (abs(v) < 0.05f) return "0"
     return (if (v > 0) "+" else "−") + String.format(Locale.forLanguageTag("es"), if (v == v.toInt().toFloat()) "%.0f" else "%.1f", abs(v))
 }
+
+// ---------------------------------------------------------------- detalles del DAC
+
+/** Lo que el DAC USB conectado le dice a Android, sin resumir. */
+@Composable
+internal fun ColumnScope.DacDetailsSheet() {
+    val c = LocalBismo.current
+    val app = LocalContext.current.container
+    val dac by app.outputs.dac.collectAsStateWithLifecycle()
+    val routed by RoutedOutput.state.collectAsStateWithLifecycle()
+    val fromSystem by app.outputs.routeFromSystem.collectAsStateWithLifecycle()
+    val usbRoute by app.outputs.usbRoute.collectAsStateWithLifecycle()
+    val d = dac
+    SheetTitle(d?.name ?: "DAC USB")
+    if (d == null) {
+        Text(
+            "No hay un DAC USB conectado.",
+            style = T.body,
+            color = c.muted,
+            modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
+        )
+        return
+    }
+    val maxH = (LocalConfiguration.current.screenHeightDp * 0.6f).dp
+    Column(
+        Modifier
+            .heightIn(max = maxH)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        DetailBlock(
+            "Tipo",
+            when (d.type) {
+                android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "Audífonos USB (USB headset)"
+                else -> "Dispositivo de audio USB (USB device)"
+            } + " · id ${d.id}",
+        )
+        DetailBlock(
+            "Frecuencias",
+            if (d.rates.isEmpty()) "Acepta cualquier frecuencia (según Android)" else d.rates.joinToString(" · ") { rateText(it) },
+        )
+        DetailBlock(
+            "Formatos",
+            if (d.encodings.isEmpty()) "Android no dice qué formatos acepta" else d.encodings.joinToString(" · ") { formatText(it) },
+        )
+        DetailBlock(
+            "Canales",
+            if (d.channels.isEmpty()) "Cualquier número de canales (según Android)" else d.channels.joinToString(" · ") { if (it == 1) "1 (mono)" else if (it == 2) "2 (estéreo)" else "$it" },
+        )
+        DetailBlock(
+            "Bit perfect",
+            when {
+                android.os.Build.VERSION.SDK_INT < 34 -> "Disponible desde Android 14 (este teléfono tiene Android ${android.os.Build.VERSION.RELEASE})"
+                d.bitPerfect.isEmpty() -> "Este DAC no lo ofrece en Android"
+                else -> d.bitPerfect.joinToString("\n") { "${rateText(it.sampleRate)} · ${formatText(it.encoding)} · ${it.channels} canales" }
+            },
+        )
+        val r = routed
+        DetailBlock(
+            "Ahora",
+            when {
+                usbRoute != d.name -> "La música no está saliendo por este DAC"
+                r != null && fromSystem -> "✓ Android abrió la salida a ${rateText(r.sampleRate)} · ${formatText(r.encoding)} · ${r.channels} canales"
+                else -> "≈ Todavía no hay datos de Android: pon a sonar una canción"
+            },
+        )
+        Text(
+            "Todo esto es lo que el DAC le dice a Android. En Android 12 la frecuencia final a la que trabaja el DAC la decide el sistema y no se puede leer.",
+            style = T.tiny,
+            color = c.muted,
+            modifier = Modifier.padding(start = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun DetailBlock(
+    title: String,
+    text: String,
+) {
+    val c = LocalBismo.current
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .glass(Corners.button, strong = true, shadow = false)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Text(title, style = T.label, color = c.accent)
+        Spacer(Modifier.height(3.dp))
+        Text(text, style = T.small, color = c.text)
+    }
+}
+
+private fun rateText(hz: Int): String =
+    if (hz % 1000 == 0) "${hz / 1000} kHz" else String.format(Locale.US, "%.1f kHz", hz / 1000f).replace('.', ',')
+
+/** Formato de `android.media.AudioFormat.ENCODING_*` en palabras. */
+private fun formatText(encoding: Int): String =
+    when (encoding) {
+        android.media.AudioFormat.ENCODING_PCM_16BIT -> "16 bits"
+        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> "24 bits"
+        android.media.AudioFormat.ENCODING_PCM_32BIT -> "32 bits"
+        android.media.AudioFormat.ENCODING_PCM_FLOAT -> "32 bits float"
+        android.media.AudioFormat.ENCODING_PCM_8BIT -> "8 bits"
+        else -> "formato $encoding"
+    }

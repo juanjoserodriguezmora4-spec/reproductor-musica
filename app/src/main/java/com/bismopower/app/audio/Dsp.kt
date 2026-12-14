@@ -28,6 +28,7 @@ class EqEngine {
     // Volumen que se quiere y el que se está aplicando: el segundo persigue al primero en unos
     // 15 ms, así cambiar de canción o mover el preamp no hace "clic".
     private var gain = 1.0
+    private var appliedCap = 1f
     private var current = 1.0
     private var glide = 1.0
     private var coefs: Array<BiquadCoefs> = emptyArray()
@@ -46,18 +47,21 @@ class EqEngine {
         loudness: Loudness?,
         sampleRate: Int,
         channelCount: Int,
+        cap: Float = 1f,
     ) {
         val formatChanged = sampleRate != rate || channelCount != channels
-        if (s === applied && loudness == appliedLoudness && !formatChanged) return
+        if (s === applied && loudness == appliedLoudness && cap == appliedCap && !formatChanged) return
         val first = applied == null
         // El preamp es parte del ecualizador (apagado no se aplica); el volumen parejo va aparte.
+        // [cap] es el "Volumen máximo con DAC" (1 = sin tope): una sola ganancia con lo demás.
         val db =
             (if (s.enabled) s.effectivePreampDb else 0f) +
                 (if (s.normalize) normalizationGainDb(loudness) else 0f)
-        gain = 10.0.pow(db / 20.0)
+        gain = 10.0.pow(db / 20.0) * cap.coerceIn(0.05f, 1f)
         if (first) current = gain
         glide = 1.0 - exp(-1.0 / (GLIDE_SECONDS * sampleRate))
         appliedLoudness = loudness
+        appliedCap = cap
         if (s === applied && !formatChanged) return
         val filters = s.filters()
         val wasActive = active

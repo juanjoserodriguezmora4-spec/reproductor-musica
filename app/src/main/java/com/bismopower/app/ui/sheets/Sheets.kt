@@ -191,6 +191,9 @@ sealed interface Sheet {
         val track: TrackEntity,
     ) : Sheet
 
+    /** Todo lo que el DAC USB conectado le dice a Android (frecuencias, formatos, bit perfect). */
+    data object DacDetails : Sheet
+
     /** Perfiles del ecualizador (lista, nuevo, importar, según la salida). */
     data object EqProfiles : Sheet
 
@@ -319,6 +322,7 @@ fun SheetHost(controller: SheetController) {
                             is Sheet.LyricsOffset -> LyricsOffsetSheet(sheet)
                             is Sheet.CoverSearch -> CoverSearchSheet(sheet, controller)
                             Sheet.EqProfiles -> EqProfilesSheet(controller)
+                            Sheet.DacDetails -> DacDetailsSheet()
                             is Sheet.EqProfileMenu -> EqProfileMenuSheet(sheet, controller)
                             is Sheet.EqName -> EqNameSheet(sheet, controller)
                             is Sheet.EqImport -> EqImportSheet(sheet, controller)

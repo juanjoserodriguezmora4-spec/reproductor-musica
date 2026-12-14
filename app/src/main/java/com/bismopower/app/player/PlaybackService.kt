@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -140,8 +141,9 @@ class PlaybackService : MediaSessionService() {
         // cero. Al cambiarla se reinicia la salida: misma canción y mismo punto (se guarda antes de
         // parar y se vuelve a él), y si estaba sonando sigue sonando.
         serviceScope.launch {
-            app.equalizer.state
-                .map { it.hiRes }
+            // El camino de salida se elige al configurar: si cambia "Alta precisión", el bit perfect
+            // o (con bit perfect) se conecta o quita el DAC, se vuelve a armar en el mismo punto.
+            combine(app.equalizer.state, app.outputs.dac) { s, dac -> Triple(s.hiRes, s.bitPerfect, if (s.bitPerfect) dac?.id else null) }
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
@@ -160,7 +162,9 @@ class PlaybackService : MediaSessionService() {
                 main = player,
                 effects = app.audioEffects,
                 fadeMs = { crossfadeMs },
-                allowed = { !app.sleepTimer.state.value.endOfTrack },
+                // Sin fundido con el temporizador "al terminar la canción" ni en bit perfect (el segundo
+                // reproductor sonaría con efectos y Android podría silenciarlo).
+                allowed = { !app.sleepTimer.state.value.endOfTrack && !app.equalizer.state.value.bitPerfect },
             ).also { it.attach() }
 
         // Mantiene al día el widget de la pantalla de inicio.

@@ -57,6 +57,12 @@ data class EqSettings(
      * mismo volumen y solo cambia la curva.
      */
     val compareOff: Boolean = false,
+    /**
+     * Android 14+ con DAC USB que lo ofrezca: el audio llega al DAC tal cual, sin ningún efecto
+     * (ecualizador, volumen parejo, 3D, limitador ni tope de volumen). Los demás ajustes no se
+     * tocan: al apagarlo todo vuelve a como estaba.
+     */
+    val bitPerfect: Boolean = false,
 ) {
     val parametric: Boolean get() = mode == MODE_PARAM
 
@@ -122,6 +128,7 @@ data class EqSettings(
             append('|').append(encodeBands(params))
             append('|').append(profile.replace("|", " "))
             append('|').append(if (compareOff) 1 else 0)
+            append('|').append(if (bitPerfect) 1 else 0)
         }
 
     companion object {
@@ -176,6 +183,7 @@ data class EqSettings(
                     params = p.getOrNull(14)?.let { decodeBands(it) }?.take(MAX_PARAM_BANDS) ?: emptyList(),
                     profile = p.getOrNull(15)?.takeIf { it.isNotBlank() } ?: PROFILE_FLAT,
                     compareOff = p.getOrNull(16) == "1",
+                    bitPerfect = p.getOrNull(17) == "1",
                 )
             }.getOrNull()
         }

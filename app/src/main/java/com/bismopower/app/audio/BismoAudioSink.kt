@@ -6,6 +6,7 @@ import androidx.annotation.RequiresApi
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.AuxEffectInfo
 import androidx.media3.common.C
+import androidx.media3.common.Timeline
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackParameters
@@ -52,11 +53,14 @@ class BismoAudioSink(
     private val effects: AudioEffects,
     private val analyze: Boolean,
 ) : AudioSink {
+    // Cada salida crea sus AudioTrack con un [SpyOutputProvider]: no cambia nada, solo deja que
+    // [RoutedOutput] lea lo que de verdad abrió Android (salida, frecuencia y formato).
     private val classic: AudioSink =
         DefaultAudioSink
             .Builder(context)
             .setEnableFloatOutput(false)
             .setAudioProcessorChain(effects.newChain(analyze))
+            .setAudioOutputProvider(SpyOutputProvider(context, analyze))
             .build()
 
     private val direct: AudioSink =
@@ -64,6 +68,20 @@ class BismoAudioSink(
             .Builder(context)
             .setEnableFloatOutput(true)
             .setAudioProcessorChain(EffectChain(emptyArray()))
+            .setAudioOutputProvider(SpyOutputProvider(context, analyze))
+            .build()
+
+    /**
+     * Bit perfect (Android 14+ con DAC USB que lo ofrezca): sin efectos de ningún tipo y en 16 bits
+     * enteros, para que el AudioTrack tenga exactamente el formato que el DAC acepta en ese modo.
+     * Con audio de 16 bits no se cambia ni una muestra (solo se recorta el relleno del códec).
+     */
+    private val pure: AudioSink =
+        DefaultAudioSink
+            .Builder(context)
+            .setEnableFloatOutput(false)
+            .setAudioProcessorChain(EffectChain(emptyArray()))
+            .setAudioOutputProvider(SpyOutputProvider(context, analyze))
             .build()
 
     private val trimming = TrimmingAudioProcessor()
@@ -93,7 +111,15 @@ class BismoAudioSink(
     private var endQueued = false
     private var lastTimeUs = 0L
 
-    private fun wanted(): AudioSink = if (effects.settings.hiRes) direct else classic
+    private fun wanted(): AudioSink =
+        when {
+            bitPerfectWanted() -> pure
+            effects.settings.hiRes -> direct
+            else -> classic
+        }
+
+    // Solo el reproductor principal, con el interruptor encendido y un DAC que lo ofrezca (Android 14+).
+    private fun bitPerfectWanted(): Boolean = analyze && effects.settings.bitPerfect && mixer?.bitPerfectAvailable() == true
 
     // El camino con el que se van a configurar los próximos datos.
     private fun target(): AudioSink = if (fresh) wanted() else active
@@ -129,6 +155,27 @@ class BismoAudioSink(
             if (processing) dropFront()
             processing = false
             pendingConfig = null
+            if (active === pure && pcm) {
+                // Bit perfect de verdad solo si el audio ya viene en 16 bits (MP3, AAC, Opus, FLAC
+                // de CD): así el AudioTrack y el DAC trabajan con las mismas muestras del archivo.
+                // Un archivo de más de 16 bits (FLAC de 24) aquí llega recortado a 16: no se llama bit perfect.
+                val sourceBits = trackIdOf(audioSinkConfig)?.let { runCatching { effects.sourceBitsOf(it) }.getOrDefault(0) } ?: 0
+                val exact = format.pcmEncoding == C.ENCODING_PCM_16BIT && sourceBits <= 16
+                val bp = if (exact) mixer?.preferBitPerfect(format.sampleRate, C.ENCODING_PCM_16BIT) else null
+                val normal = if (bp == null) mixer?.prefer(format.sampleRate) else null
+                active.configure(audioSinkConfig)
+                report(
+                    format,
+                    C.ENCODING_PCM_16BIT,
+                    format.sampleRate,
+                    false,
+                    bp ?: normal,
+                    bitPerfect = bp != null,
+                    pure = true,
+                    sourceBits = sourceBits,
+                )
+                return
+            }
             if (active === classic) mixer?.clear()
             active.configure(audioSinkConfig)
             if (pcm) report(format, if (effects.settings.hiRes) C.ENCODING_PCM_FLOAT else C.ENCODING_PCM_16BIT, format.sampleRate, false, null)
@@ -203,6 +250,9 @@ class BismoAudioSink(
         sampleRate: Int,
         hiResPath: Boolean,
         mixerRate: Int?,
+        bitPerfect: Boolean = false,
+        pure: Boolean = false,
+        sourceBits: Int = 0,
     ) {
         if (!analyze) return
         effects.output.value =
@@ -213,8 +263,23 @@ class BismoAudioSink(
                 outEncoding = outEncoding,
                 hiResPath = hiResPath,
                 mixerRate = mixerRate,
+                bitPerfect = bitPerfect,
+                pure = pure,
+                sourceBits = sourceBits,
             )
     }
+
+    /** El id de la canción (el `mediaId`) del tramo que se configura, o null si ExoPlayer no lo dice. */
+    private fun trackIdOf(cfg: AudioSink.AudioSinkConfig): Long? =
+        runCatching {
+            val uid = cfg.mediaPeriodId?.periodUid ?: return@runCatching null
+            val timeline = cfg.timeline
+            if (timeline.isEmpty) return@runCatching null
+            val index = timeline.getIndexOfPeriod(uid)
+            if (index == C.INDEX_UNSET) return@runCatching null
+            val window = timeline.getPeriod(index, Timeline.Period()).windowIndex
+            timeline.getWindow(window, Timeline.Window()).mediaItem.mediaId.toLongOrNull()
+        }.getOrNull() ?: effects.currentTrackId
 
     // ---------------------------------------------------------------- datos
 
@@ -301,6 +366,7 @@ class BismoAudioSink(
     override fun reset() {
         classic.reset()
         direct.reset()
+        pure.reset()
         front.reset()
         processing = false
         config = null
@@ -314,6 +380,7 @@ class BismoAudioSink(
     override fun release() {
         classic.release()
         direct.release()
+        pure.release()
         mixer?.clear()
     }
 
@@ -339,9 +406,11 @@ class BismoAudioSink(
 
     // ---------------------------------------------------------------- y los ajustes, a los dos
 
+    // A las tres salidas (el nombre viene de cuando eran dos).
     private inline fun both(block: (AudioSink) -> Unit) {
         block(classic)
         block(direct)
+        block(pure)
     }
 
     override fun setListener(listener: AudioSink.Listener) = both { it.setListener(listener) }
@@ -399,4 +468,10 @@ data class OutputInfo(
     val hiResPath: Boolean,
     /** Android 14+ con DAC USB: frecuencia a la que el sistema dejó el DAC (null = no se pudo pedir). */
     val mixerRate: Int?,
+    /** true = bit perfect activo con esta canción (Android 14+): el DAC recibe las muestras tal cual. */
+    val bitPerfect: Boolean = false,
+    /** true = camino sin efectos (el interruptor de bit perfect está encendido). */
+    val pure: Boolean = false,
+    /** Bits del archivo según la biblioteca (0 = no se sabe o con pérdida). */
+    val sourceBits: Int = 0,
 )

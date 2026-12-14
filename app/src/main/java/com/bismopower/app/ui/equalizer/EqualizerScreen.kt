@@ -90,6 +90,12 @@ import com.bismopower.app.audio.MAX_GAIN_DB
 import com.bismopower.app.audio.MAX_TONE_DB
 import com.bismopower.app.audio.MIN_FREQ
 import com.bismopower.app.audio.SpatialMode
+import com.bismopower.app.audio.RoutedOutput
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Slider
+import com.bismopower.app.data.MIN_DAC_CAP
+import com.bismopower.app.dacCapGain
+import kotlin.math.log10
 import com.bismopower.app.audio.MAX_PARAM_BANDS
 import com.bismopower.app.audio.MAX_Q
 import com.bismopower.app.audio.MIN_PREAMP_DB
@@ -170,6 +176,9 @@ fun EqualizerScreen() {
     var selected by rememberSaveable { mutableIntStateOf(-1) }
     var touching by remember { mutableStateOf(false) }
     val note = profiles.firstOrNull { it.name == eq.profile }?.note
+    val output by LocalContext.current.container.audioEffects.output.collectAsStateWithLifecycle()
+    // Bit perfect activo: nada de esta pantalla se aplica mientras dure (los ajustes se guardan).
+    val bitPerfectOn = eq.bitPerfect && output?.pure == true
 
     // Al cambiar de perfil o de modo no queda elegida una banda que ya no es la misma.
     var lastKey by remember { mutableStateOf(eq.profile + eq.mode) }
@@ -215,6 +224,25 @@ fun EqualizerScreen() {
             if (eq.enabled) {
                 Spacer(Modifier.width(10.dp))
                 AbToggle(eq.compareOff, repo::setCompare)
+            }
+        }
+
+        if (bitPerfectOn) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(Corners.button)
+                    .background(c.accent.copy(alpha = 0.16f))
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(BI.Wave, null, tint = c.accent, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "En bit perfect el audio llega al DAC sin ningún efecto. Lo de esta pantalla vuelve a sonar al apagarlo (en Calidad, abajo).",
+                    style = T.small,
+                    color = c.text,
+                )
             }
         }
 
@@ -283,7 +311,7 @@ fun EqualizerScreen() {
             }
         }
 
-        val dim = if (eq.enabled && !eq.compareOff) 1f else 0.45f
+        val dim = if (eq.enabled && !eq.compareOff && !bitPerfectOn) 1f else 0.45f
         Column(
             Modifier.graphicsLayer { alpha = dim },
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -378,7 +406,7 @@ fun EqualizerScreen() {
 
             SpatialCard(eq, repo::setSpatial, repo::setSpatialAmount) { touching = it }
 
-            QualityCard(eq, repo::setEnabled, repo::setNormalize, repo::setHiRes)
+            QualityCard(eq, repo::setEnabled, repo::setNormalize, repo::setHiRes, repo::setBitPerfect)
 
             PrimaryButton(
                 "Dejar plano este perfil",
@@ -1110,9 +1138,16 @@ private fun QualityCard(
     onEnabled: (Boolean) -> Unit,
     onNormalize: (Boolean) -> Unit,
     onHiRes: (Boolean) -> Unit,
+    onBitPerfect: (Boolean) -> Unit,
 ) {
     val c = LocalBismo.current
     val limiting = limiterDb()
+    val app = LocalContext.current.container
+    val out by app.audioEffects.output.collectAsStateWithLifecycle()
+    val dac by app.outputs.dac.collectAsStateWithLifecycle()
+    val usbRoute by app.outputs.usbRoute.collectAsStateWithLifecycle()
+    // Bit perfect funcionando ahora mismo (interruptor encendido y camino sin efectos).
+    val pure = eq.bitPerfect && out?.pure == true
     val measured by LocalContext.current.container.loudnessScanner.progress.collectAsStateWithLifecycle()
     Column(
         Modifier
@@ -1148,7 +1183,7 @@ private fun QualityCard(
             onChange = onNormalize,
         )
         // El limitador ya no se apaga: está activo con el ecualizador, el volumen parejo o el 3D.
-        val limiterOn = eq.enabled || eq.normalize || eq.spatial != "OFF"
+        val limiterOn = (eq.enabled || eq.normalize || eq.spatial != "OFF") && !pure
         Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(BI.Shield, null, tint = if (limiting >= 0.3f) c.accent else c.muted, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(12.dp))
@@ -1156,6 +1191,7 @@ private fun QualityCard(
                 Text("Limitador suave", style = T.body, color = c.text)
                 Text(
                     when {
+                        pure -> "En pausa: en bit perfect no se aplica ningún efecto"
                         !limiterOn -> "En reposo: no hay nada que pueda subir el volumen"
                         limiting >= 0.3f -> "Actuando: ${fmtDb(-limiting)} dB. Si pasa seguido, baja el preamp o las bandas"
                         else -> "Listo: si un pico se pasaría del máximo, lo baja un instante en vez de recortarlo"
@@ -1173,20 +1209,137 @@ private fun QualityCard(
                     "Apagada, se procesa en 16 bits. Al cambiarla la canción se corta un instante",
             checked = eq.hiRes,
             onChange = onHiRes,
+            enabled = !pure,
+        )
+        BitPerfectRow(eq, dac, out, onBitPerfect)
+        val d = dac
+        if (d != null) DacVolumeRow(d.name, onUsb = usbRoute == d.name, pure = pure)
+    }
+}
+
+/**
+ * Bit perfect (Android 14+): el audio llega al DAC tal cual. En Android 12 o 13 el interruptor
+ * aparece deshabilitado. Si ya estaba encendido se puede apagar siempre.
+ */
+@Composable
+private fun BitPerfectRow(
+    eq: EqSettings,
+    dac: UsbDac?,
+    out: OutputInfo?,
+    onChange: (Boolean) -> Unit,
+) {
+    val c = LocalBismo.current
+    val modern = Build.VERSION.SDK_INT >= 34
+    val offered = dac != null && dac.bitPerfect.isNotEmpty()
+    val available = modern && offered
+    SwitchRow(
+        icon = BI.Wave,
+        title = "Bit perfect (DAC USB)",
+        detail =
+            when {
+                !modern -> "Disponible desde Android 14"
+                dac == null -> "Conecta un DAC USB para usarlo"
+                !offered -> "Este DAC no ofrece bit perfect en Android"
+                else -> "El audio llega al DAC tal cual, sin mezclarlo con otros sonidos"
+            },
+        checked = eq.bitPerfect,
+        onChange = onChange,
+        highlight = eq.bitPerfect && available,
+        enabled = available || eq.bitPerfect,
+    )
+    if (eq.bitPerfect && available) {
+        val lines =
+            buildList {
+                add("En bit perfect el audio llega al DAC sin ningún efecto: el ecualizador, el volumen parejo, el 3D, el limitador y el volumen máximo quedan en pausa. Sus ajustes se guardan y vuelven al apagarlo.")
+                if (out != null && out.sourceBits > 16) {
+                    add("Esta canción es de ${out.sourceBits} bits: en bit perfect suena en 16 bits. Para oírla completa, apágalo (Alta precisión).")
+                } else if (out != null && out.pure && !out.bitPerfect) {
+                    add("Con esta canción el DAC no ofrece bit perfect a ${fmtRate(out.sampleRate)}: suena sin efectos, pero Android la mezcla.")
+                }
+            }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(Corners.button)
+                .background(c.accent.copy(alpha = 0.10f))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            lines.forEach { Text(it, style = T.tiny, color = c.text) }
+        }
+    }
+}
+
+/**
+ * "Volumen máximo con DAC": tope para este DAC (cada uno suena distinto de fuerte). Solo se aplica
+ * mientras la música sale por él. Escala de volumen: 50 % ≈ −12 dB, 70 % ≈ −6 dB, 100 % = sin tope.
+ */
+@Composable
+private fun DacVolumeRow(
+    dac: String,
+    onUsb: Boolean,
+    pure: Boolean,
+) {
+    val c = LocalBismo.current
+    val repo = LocalContext.current.container.equalizer
+    val caps by repo.dacCaps.collectAsStateWithLifecycle()
+    val saved = caps[dac] ?: 100
+    // Mientras se arrastra se muestra el valor del dedo; se guarda al soltar.
+    var dragging by remember(dac) { mutableStateOf<Float?>(null) }
+    val pct = (dragging ?: saved.toFloat()).roundToInt()
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(BI.Shield, null, tint = if (pct < 100) c.accent else c.muted, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Volumen máximo con DAC", style = T.body, color = c.text)
+                Text(
+                    when {
+                        pure -> "$dac: ${pct} %. En bit perfect no se aplica (el audio va tal cual)"
+                        pct >= 100 -> "$dac: sin tope. Bájalo si este DAC suena muy fuerte"
+                        else -> "$dac: $pct % (≈ ${fmtDb(20f * log10(dacCapGain(pct)))} dB)" + if (onUsb) "" else ". Se aplica cuando suene por él"
+                    },
+                    style = T.tiny,
+                    color = c.muted,
+                )
+            }
+            Text("$pct %", style = Num, color = if (pct < 100) c.accent else c.muted)
+        }
+        Slider(
+            value = pct.toFloat(),
+            onValueChange = { dragging = (it / 5f).roundToInt() * 5f },
+            onValueChangeFinished = {
+                dragging?.let { repo.setDacCap(dac, it.roundToInt()) }
+                dragging = null
+            },
+            valueRange = MIN_DAC_CAP.toFloat()..100f,
+            steps = (100 - MIN_DAC_CAP) / 5 - 1,
+            colors = SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent, inactiveTrackColor = c.track),
+            modifier = Modifier.padding(start = 31.dp),
         )
     }
 }
 
 /**
- * Aviso de la salida: si hay un DAC USB conectado (nombre y lo que acepta) y lo que la app le
- * está mandando a Android (frecuencia y bits). No sale nada hasta que algo suene o haya DAC.
+ * Aviso de la salida: el DAC USB (nombre, lo que acepta y "Ver detalles"), el archivo que suena y
+ * por dónde sale. Lo marcado con ✓ lo reporta Android (AudioTrack: salida enrutada, frecuencia y
+ * formato con que se abrió); lo marcado con ≈ es una estimación (en Android 12 el sistema no dice a
+ * qué frecuencia trabaja el DAC por dentro).
  */
 @Composable
 private fun OutputBadge() {
     val c = LocalBismo.current
     val app = LocalContext.current.container
+    val sheets = LocalSheets.current
     val dac by app.outputs.dac.collectAsStateWithLifecycle()
     val out by app.audioEffects.output.collectAsStateWithLifecycle()
+    val routed by RoutedOutput.state.collectAsStateWithLifecycle()
+    val route by app.outputs.route.collectAsStateWithLifecycle()
+    val fromSystem by app.outputs.routeFromSystem.collectAsStateWithLifecycle()
+    val usbRoute by app.outputs.usbRoute.collectAsStateWithLifecycle()
+    val player by app.player.state.collectAsStateWithLifecycle()
+    val tracks by app.library.tracks.collectAsStateWithLifecycle(initialValue = emptyList())
+    val track = remember(tracks, player.currentId) { tracks.firstOrNull { it.id == player.currentId } }
     val d = dac
     val now = out
     if (d == null && now == null) return
@@ -1201,7 +1354,7 @@ private fun OutputBadge() {
     ) {
         if (d != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(BI.Wave, null, tint = c.accent, modifier = Modifier.size(16.dp))
+                Icon(BI.Headphones, null, tint = c.accent, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "DAC USB: ${d.name}",
@@ -1209,48 +1362,105 @@ private fun OutputBadge() {
                     color = c.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "Ver detalles",
+                    style = T.label,
+                    color = c.accent,
+                    modifier =
+                        Modifier
+                            .clip(Corners.button)
+                            .clickable { sheets.open(Sheet.DacDetails) }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
-            dacCapabilities(d)?.let { Text(it, style = T.tiny, color = c.muted) }
+            Text(dacCapabilities(d), style = T.tiny, color = c.muted)
         }
         if (now != null) {
+            // 1. El archivo (lo que dice la biblioteca).
+            track?.let { t -> fileLine(t, now)?.let { Text("Archivo: $it", style = T.tiny, color = c.text) } }
+            // 2. Lo que Android abrió (✓) o lo que la app le entrega si todavía no lo dice (≈).
+            val r = routed
+            if (r != null && fromSystem) {
+                Text(
+                    "✓ Salida: $route · ${fmtRate(r.sampleRate)} · ${encodingLabel(r.encoding)}",
+                    style = T.tiny,
+                    color = c.text,
+                )
+            } else {
+                Text(
+                    "≈ Salida: $route · la app entrega ${fmtRate(now.sampleRate)} · ${encodingLabel(now.outEncoding)} (Android aún no lo confirma)",
+                    style = T.tiny,
+                    color = c.text,
+                )
+            }
+            // 3. Cómo se procesa por dentro.
             Text(
-                "Sale hacia Android: ${fmtRate(now.sampleRate)} · ${encodingLabel(now.outEncoding)}",
-                style = T.tiny,
-                color = c.text,
-            )
-            Text(
-                if (now.hiResPath) {
-                    when (now.decodedEncoding) {
-                        C.ENCODING_PCM_16BIT ->
-                            "El archivo llega en 16 bits (así viene, normal en MP3 y AAC) y todo se procesa en float: no se pierde nada"
-                        else -> "Llega en ${encodingLabel(now.decodedEncoding)} y se procesa en float: nada se recorta a 16 bits"
-                    }
-                } else {
-                    "Camino clásico: se procesa en 16 bits"
+                when {
+                    now.pure -> "Sin efectos (bit perfect encendido)"
+                    now.hiResPath ->
+                        when (now.decodedEncoding) {
+                            C.ENCODING_PCM_16BIT ->
+                                "El archivo llega en 16 bits (así viene, normal en MP3 y AAC) y todo se procesa en float: no se pierde nada"
+                            else -> "Llega en ${encodingLabel(now.decodedEncoding)} y se procesa en float: nada se recorta a 16 bits"
+                        }
+                    else -> "Camino clásico: se procesa en 16 bits"
                 },
                 style = T.tiny,
                 color = c.muted,
             )
-            if (d != null) Text(systemRateNote(now), style = T.tiny, color = c.muted)
+            // 4. Qué hace Android con la frecuencia antes del DAC (solo si suena por el DAC).
+            if (d != null && usbRoute == d.name) Text(systemRateNote(now, d), style = T.tiny, color = c.muted)
+            Text("✓ lo reporta Android · ≈ estimado", style = T.tiny.copy(fontSize = 10.sp), color = c.muted.copy(alpha = 0.7f))
         }
     }
 }
 
-private fun dacCapabilities(d: UsbDac): String? {
+/** "FLAC · 24 bits · 96 kHz" o "MP3 · 320 kbps · 48 kHz" con lo que se sepa del archivo. */
+private fun fileLine(
+    t: com.bismopower.app.data.db.TrackEntity,
+    now: OutputInfo,
+): String? {
     val parts = ArrayList<String>()
-    d.rates.maxOrNull()?.let { parts += "hasta ${fmtRate(it)}" }
-    if (d.bits > 0) parts += if (d.float) "${d.bits} bits (float)" else "${d.bits} bits"
-    return if (parts.isEmpty()) null else "Acepta " + parts.joinToString(" · ")
+    if (t.format.isNotBlank()) parts += t.format
+    if (t.bits > 0) parts += "${t.bits} bits" else if (t.bitrate > 0) parts += "${t.bitrate / 1000} kbps"
+    val rate = if (t.sampleRate > 0) t.sampleRate else now.sampleRate
+    if (rate > 0) parts += fmtRate(rate)
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
-/** Qué hace Android con la frecuencia antes del DAC. */
-private fun systemRateNote(now: OutputInfo): String =
+/** Lo que el DAC dice aceptar. Lista de frecuencias vacía = Android dice que acepta cualquiera. */
+private fun dacCapabilities(d: UsbDac): String {
+    val rates = if (d.rates.isEmpty()) "Acepta cualquier frecuencia (según Android)" else "Acepta hasta ${fmtRate(d.rates.max())}"
+    val bits = if (d.bits > 0) (if (d.float) " · ${d.bits} bits (float)" else " · ${d.bits} bits") else ""
+    return rates + bits
+}
+
+/** Qué hace Android con la frecuencia antes del DAC: seguro (✓) en Android 14+, estimado (≈) antes. */
+private fun systemRateNote(
+    now: OutputInfo,
+    d: UsbDac,
+): String {
+    val rate = now.sampleRate
+    return when {
+        now.bitPerfect && now.mixerRate != null -> "✓ Bit perfect: el DAC recibe las muestras tal cual a ${fmtRate(now.mixerRate)}"
+        now.mixerRate != null -> "✓ Android abrió el DAC a ${fmtRate(now.mixerRate)}: llega sin convertir"
+        Build.VERSION.SDK_INT >= 34 && (now.hiResPath || now.pure) -> "✓ El DAC no ofrece ${fmtRate(rate)} en este modo: Android la convierte"
+        Build.VERSION.SDK_INT >= 34 -> "Con Alta precisión, la app le pide al DAC la frecuencia de la canción"
+        d.rates.isEmpty() || rate in d.rates -> "≈ Android decide la frecuencia final (la app no puede pedirla antes de Android 14)"
+        else -> "≈ Android probablemente la convierte a ${fmtRate(likelyRate(d.rates, rate))}: el DAC no dice aceptar ${fmtRate(rate)}"
+    }
+}
+
+/** A qué frecuencia es probable que Android lleve [rate] si el DAC no la acepta: 48 kHz si la tiene; si no, la más cercana por debajo. */
+private fun likelyRate(
+    rates: List<Int>,
+    rate: Int,
+): Int =
     when {
-        now.mixerRate != null -> "Android abrió el DAC a ${fmtRate(now.mixerRate)}: llega sin convertir"
-        !now.hiResPath -> "Con Alta precisión, en Android 14 o más la app le pide al DAC la frecuencia de la canción"
-        Build.VERSION.SDK_INT >= 34 -> "El DAC no ofrece ${fmtRate(now.sampleRate)}: Android la convierte"
-        else -> "En Android ${Build.VERSION.RELEASE} el sistema elige la frecuencia final del DAC (la app solo puede pedirla desde Android 14)"
+        48000 in rates -> 48000
+        else -> rates.filter { it <= rate }.maxOrNull() ?: rates.min()
     }
 
 private fun fmtRate(hz: Int): String =
@@ -1290,14 +1500,16 @@ private fun SwitchRow(
     checked: Boolean,
     onChange: (Boolean) -> Unit,
     highlight: Boolean = false,
+    enabled: Boolean = true,
 ) {
     val c = LocalBismo.current
     Row(
         Modifier
             .fillMaxWidth()
             .clip(Corners.button)
-            .clickable { onChange(!checked) }
-            .padding(vertical = 6.dp),
+            .clickable(enabled = enabled) { onChange(!checked) }
+            .padding(vertical = 6.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.55f },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = if (highlight) c.accent else c.muted, modifier = Modifier.size(19.dp))
@@ -1307,7 +1519,7 @@ private fun SwitchRow(
             Text(detail, style = T.tiny, color = if (highlight) c.accent else c.muted)
         }
         Spacer(Modifier.width(8.dp))
-        Switch(checked = checked, onCheckedChange = onChange, colors = switchColors())
+        Switch(checked = checked, onCheckedChange = onChange, colors = switchColors(), enabled = enabled)
     }
 }
 

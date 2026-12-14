@@ -26,7 +26,8 @@ app/src/main/java/com/bismopower/app/
   BismoApp.kt              AppContainer (db, ajustes, biblioteca, reproductor, efectos)
   audio/AudioEffects.kt    Motor: cadena de AudioProcessor (EQ → limitador → analizador → salida) + RenderersFactory
   audio/BismoAudioSink.kt  Salida de audio con dos caminos: clásico (16 bits) y alta precisión (float de punta a punta)
-  audio/UsbOutput.kt       DAC USB: OutputMonitor (conectado o no, qué acepta) y UsbMixer (Android 14+: pedir la frecuencia)
+  audio/UsbOutput.kt       DAC USB: UsbDac (todo lo que reporta), RoutedOutput/SpyOutputProvider (salida real del AudioTrack),
+                           OutputMonitor (DAC, ruta, usbRoute) y UsbMixer (Android 14+: frecuencia y bit perfect)
   audio/Dsp.kt             Las cuentas, sin Android: EqEngine, LookaheadLimiter, Dither
   audio/Spatial.kt         Sonido 3D: SpatialMode (modos) y SpatialEngine (ancho, cruce, rebotes, sala)
   audio/Loudness.kt        Medidor de sonoridad (LUFS, norma BS.1770) y cuánto subir/bajar cada canción
@@ -307,6 +308,35 @@ Reglas:
   "Preamp y tono" (interruptor Automático) y Calidad (interruptor del ecualizador + medidor del
   limitador). En el reproductor el botón del ecualizador abre `Sheet.EqQuick` (A/B, perfiles y
   "Abrir el ecualizador completo"); el de la salida sigue abriendo la pantalla completa
+
+**Salida de audio y DAC USB** (el usuario tiene Android 12 y un DAC USB-C, probablemente CX31993)
+- Salida real: cada `DefaultAudioSink` de `BismoAudioSink` crea sus AudioTrack con `SpyOutputProvider`
+  (`ForwardingAudioOutputProvider` sobre `AudioTrackAudioOutputProvider`, Media3 1.11): no cambia nada,
+  solo pasa el AudioTrack (`AudioTrackAudioOutput.getAudioTrack()`) a `RoutedOutput`, que lee
+  `getRoutedDevice` (y `OnRoutingChangedListener`), `getSampleRate`, `getAudioFormat`. Solo el
+  reproductor principal (`analyze`). `OutputMonitor.route` usa ese dispositivo si sigue conectado
+  (`routeFromSystem` = true); si no, deduce por orden (Bluetooth → USB → cable → altavoz) como respaldo.
+  `usbRoute` = nombre del DAC si la música sale por él
+- Tarjeta "Calidad" (`OutputBadge`): DAC + "Ver detalles" (`Sheet.DacDetails`: frecuencias, formatos,
+  canales, modos bit perfect, lo abierto ahora), "Archivo: FLAC · 24 bits · 96 kHz", "✓ Salida: … ·
+  kHz · formato" (lo reporta Android) o "≈ …" (estimado). En Android 12 no se puede leer la frecuencia
+  final del DAC: si el archivo está en la lista del DAC (o la lista viene vacía = "Acepta cualquier
+  frecuencia (según Android)") dice "≈ Android decide la frecuencia final"; si no, "≈ Android
+  probablemente la convierte a X kHz" (48 kHz si el DAC la tiene; si no, la más cercana por debajo)
+- Aviso al conectar/quitar (AppContainer): Toast "DAC conectado: nombre · Perfil: …" (si
+  "Cambiar solo según la salida" tiene uno para ese DAC) / "DAC desconectado". La pausa al quitarlo la
+  hace ExoPlayer (`setHandleAudioBecomingNoisy`)
+- Volumen máximo con DAC (`EqRepository.dacCaps`, clave `dac_caps`: nombre del DAC → 50–100 %): solo
+  mientras `usbRoute` es ese DAC; `AudioEffects.volumeCap` = (pct/100)² (escala de volumen: 70 % ≈
+  −6,2 dB, 50 % ≈ −12 dB, medido con kotlinc) y entra en la ganancia única de `EqEngine.prepare(cap)`
+  (sin clics, funciona con el ecualizador apagado)
+- Bit perfect (`EqSettings.bitPerfect`, campo 17; Android 14+ y DAC con `MIXER_BEHAVIOR_BIT_PERFECT`):
+  camino `pure` (DefaultAudioSink sin efectos, 16 bits) + `UsbMixer.preferBitPerfect(rate, 16 bits)`.
+  No toca los demás ajustes (al apagarlo vuelven). Bit perfect real solo si el archivo es de 16 bits
+  (`AudioEffects.sourceBitsOf`, de la biblioteca): un FLAC de 24 llega en 16 y se avisa. Sin fundido
+  entre canciones en bit perfect. Cambiarlo, o conectar/quitar el DAC con él encendido, rearma la
+  salida en el mismo punto (`PlaybackService`). En Android 12/13 el interruptor sale deshabilitado
+  ("Disponible desde Android 14"); NO se pudo probar en un teléfono con Android 14
 
 **Fase 3 (hecha)**
 - Ecualizador: la curva ya no se arrastra; tocar un punto solo elige la banda (se edita
