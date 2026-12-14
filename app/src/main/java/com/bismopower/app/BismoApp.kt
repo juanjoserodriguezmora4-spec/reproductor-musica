@@ -84,7 +84,7 @@ class AppContainer(
     val audioEffects = AudioEffects()
 
     /** Ajustes del ecualizador: los guarda y se los pasa al motor de audio. */
-    val equalizer = EqRepository(app, appScope) { audioEffects.update(it) }
+    val equalizer = EqRepository(app, appScope, outputs.route) { audioEffects.update(it) }
 
     /** Lo fuerte que suena cada canción (para "Volumen parejo") y quien lo mide en segundo plano. */
     val loudness = LoudnessStore(app)

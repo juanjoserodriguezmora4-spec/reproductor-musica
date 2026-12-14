@@ -252,7 +252,8 @@ class PeakLimiter(
     private var floats = FloatArray(0)
 
     // Hace falta cuando algo puede subir el volumen: el ecualizador, el volumen parejo o el Sonido 3D.
-    private fun isOn(): Boolean = settings().let { it.limiter && (it.enabled || it.normalize || it.spatial != "OFF") }
+    // Siempre activo si algo cambia el sonido (ya no tiene interruptor): si no hace falta, no toca nada.
+    private fun isOn(): Boolean = settings().let { it.enabled || it.normalize || it.spatial != "OFF" }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         if (inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT) inputAudioFormat else AudioProcessor.AudioFormat.NOT_SET

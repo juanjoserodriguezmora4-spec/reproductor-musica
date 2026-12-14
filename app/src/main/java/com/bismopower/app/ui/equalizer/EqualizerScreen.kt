@@ -90,6 +90,18 @@ import com.bismopower.app.audio.MAX_GAIN_DB
 import com.bismopower.app.audio.MAX_TONE_DB
 import com.bismopower.app.audio.MIN_FREQ
 import com.bismopower.app.audio.SpatialMode
+import com.bismopower.app.audio.MAX_PARAM_BANDS
+import com.bismopower.app.audio.MAX_Q
+import com.bismopower.app.audio.MIN_PREAMP_DB
+import com.bismopower.app.audio.MIN_Q
+import com.bismopower.app.audio.MODE_GRAPHIC
+import com.bismopower.app.audio.MODE_PARAM
+import com.bismopower.app.ui.sheets.AbToggle
+import com.bismopower.app.ui.sheets.LocalSheets
+import com.bismopower.app.ui.sheets.Sheet
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.draw.scale
 import com.bismopower.app.container
 import com.bismopower.app.ui.common.BI
 import com.bismopower.app.ui.common.Corners
@@ -114,8 +126,6 @@ import kotlinx.coroutines.delay
 /** El gráfico muestra de −16 a +16 dB, un poco más que el máximo para que los puntos no toquen el borde. */
 private const val RANGE_DB = 16f
 private const val CURVE_POINTS = 140
-private const val Q_MIN = 0.3f
-private const val Q_MAX = 6f
 
 /** Números con cifras del mismo ancho: así los valores no "bailan" mientras arrastras. */
 private val Num = T.label.copy(fontFeatureSettings = "tnum")
@@ -152,19 +162,32 @@ private fun glowFor(c: BismoColors): Color {
 fun EqualizerScreen() {
     val c = LocalBismo.current
     val repo = LocalContext.current.container.equalizer
+    val sheets = LocalSheets.current
     val eq by repo.state.collectAsStateWithLifecycle()
+    val profiles by repo.profiles.collectAsStateWithLifecycle()
+    val route by repo.currentRoute.collectAsStateWithLifecycle()
+    val autoByOutput by repo.autoByOutput.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableIntStateOf(-1) }
     var touching by remember { mutableStateOf(false) }
+    val note = profiles.firstOrNull { it.name == eq.profile }?.note
 
-    // Al elegir un ajuste de fábrica las bandas se deslizan a su sitio; mientras arrastras
-    // siguen al dedo sin ningún retraso.
+    // Al cambiar de perfil o de modo no queda elegida una banda que ya no es la misma.
+    var lastKey by remember { mutableStateOf(eq.profile + eq.mode) }
+    if (lastKey != eq.profile + eq.mode) {
+        lastKey = eq.profile + eq.mode
+        selected = -1
+    }
+
+    // Modo gráfico: al elegir un ajuste de fábrica las bandas se deslizan a su sitio; mientras
+    // arrastras siguen al dedo sin ningún retraso. El paramétrico no se anima (las bandas van y vienen).
     val shownBands =
         eq.bands.mapIndexed { i, b ->
             val gain by animateFloatAsState(b.gainDb, if (touching) snap() else tween(280), label = "gain$i")
             val freq by animateFloatAsState(b.freq, if (touching) snap() else tween(280), label = "freq$i")
             b.copy(gainDb = gain, freq = freq)
         }
-    val shown = eq.copy(bands = shownBands)
+    val shown = if (eq.parametric) eq else eq.copy(bands = shownBands)
+    val editable = eq.editable()
 
     Column(
         Modifier
@@ -178,29 +201,94 @@ fun EqualizerScreen() {
             Column(Modifier.weight(1f)) {
                 Text("Ecualizador", style = T.h1, color = c.text)
                 Text(
-                    if (eq.enabled) "Ajuste ${eq.preset}" else "Apagado, la música suena sin cambios",
+                    when {
+                        !eq.enabled -> "Apagado, la música suena sin cambios"
+                        eq.compareOff -> "A: sin la curva, al mismo volumen"
+                        else -> "Perfil ${eq.profile} · ${if (eq.parametric) "paramétrico" else "gráfico"}"
+                    },
                     style = T.small,
                     color = c.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Switch(
-                checked = eq.enabled,
-                onCheckedChange = { repo.setEnabled(it) },
-                colors = switchColors(),
-            )
+            if (eq.enabled) {
+                Spacer(Modifier.width(10.dp))
+                AbToggle(eq.compareOff, repo::setCompare)
+            }
         }
 
-        PresetRow(eq.preset) {
-            repo.applyPreset(it)
-            selected = -1
+        // Perfil activo: toca para cambiar, crear o importar.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .glass(Corners.button, strong = true, shadow = false)
+                .clickable { sheets.open(Sheet.EqProfiles) }
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(BI.Headphones, null, tint = c.accent, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(eq.profile, style = T.body.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    when {
+                        route.isBlank() -> "Toca para cambiar de perfil"
+                        autoByOutput -> "$route · se elige solo"
+                        else -> route
+                    },
+                    style = T.tiny,
+                    color = c.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(BI.Down, "Cambiar de perfil", tint = c.muted, modifier = Modifier.size(18.dp))
         }
 
-        val dim = if (eq.enabled) 1f else 0.45f
+        if (note != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .glass(Corners.button, strong = true, shadow = false)
+                    .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(BI.Alert, null, tint = WARN, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(note, style = T.small, color = c.text, modifier = Modifier.weight(1f))
+                Text(
+                    "Importar",
+                    style = T.label,
+                    color = c.accent,
+                    modifier =
+                        Modifier
+                            .clip(Corners.button)
+                            .clickable { sheets.open(Sheet.EqImport(eq.profile)) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+        }
+
+        Segmented(
+            listOf("Gráfico (10)", "Paramétrico"),
+            if (eq.parametric) 1 else 0,
+            { repo.setMode(if (it == 1) MODE_PARAM else MODE_GRAPHIC) },
+        )
+
+        if (!eq.parametric) {
+            PresetRow(eq.preset) {
+                repo.applyPreset(it)
+                selected = -1
+            }
+        }
+
+        val dim = if (eq.enabled && !eq.compareOff) 1f else 0.45f
         Column(
             Modifier.graphicsLayer { alpha = dim },
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // El instrumento: pantalla con la curva y debajo los faders, en un solo panel.
+            // El instrumento: pantalla con la curva y, en el modo gráfico, los faders debajo.
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -212,51 +300,88 @@ fun EqualizerScreen() {
                     selected = selected,
                     onSelect = { selected = it },
                 )
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(196.dp)
-                        .padding(horizontal = 2.dp),
-                ) {
-                    shownBands.forEachIndexed { i, b ->
-                        Fader(
-                            gain = b.gainDb,
-                            label = fmtFreq(b.freq),
+                if (!eq.parametric) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(196.dp)
+                            .padding(horizontal = 2.dp),
+                    ) {
+                        shownBands.forEachIndexed { i, b ->
+                            Fader(
+                                gain = b.gainDb,
+                                label = fmtFreq(b.freq),
+                                selected = selected == i,
+                                modifier = Modifier.weight(1f),
+                                onSelect = { selected = i },
+                                onChange = { g -> repo.setBand(i) { it.copy(gainDb = g) } },
+                                onTouching = { touching = it },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
+
+            if (eq.parametric) {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    eq.params.forEachIndexed { i, b ->
+                        ParamRow(
+                            band = b,
                             selected = selected == i,
-                            modifier = Modifier.weight(1f),
-                            onSelect = { selected = i },
-                            onChange = { g -> repo.setBand(i) { it.copy(gainDb = g) } },
-                            onTouching = { touching = it },
+                            onToggle = { on -> repo.setParam(i) { it.copy(on = on) } },
+                            onClick = { selected = if (selected == i) -1 else i },
                         )
                     }
+                    val full = eq.params.size >= MAX_PARAM_BANDS
+                    Text(
+                        if (full) "Máximo $MAX_PARAM_BANDS bandas" else "＋ Añadir banda · ${eq.params.size} de $MAX_PARAM_BANDS",
+                        style = T.label,
+                        color = if (full) c.muted else c.accent,
+                        textAlign = TextAlign.Center,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(Corners.button)
+                                .border(1.5.dp, c.muted.copy(alpha = 0.3f), Corners.button)
+                                .clickable(enabled = !full) { selected = repo.addParam() }
+                                .padding(vertical = 13.dp),
+                    )
                 }
-                Spacer(Modifier.height(4.dp))
             }
 
             AnimatedVisibility(
-                visible = selected in eq.bands.indices,
+                visible = selected in editable.indices,
                 enter = expandVertically(tween(220)) + fadeIn(tween(220)),
                 exit = shrinkVertically(tween(180)) + fadeOut(tween(180)),
             ) {
-                val i = selected.coerceIn(0, eq.bands.lastIndex)
-                BandEditor(
-                    index = i,
-                    band = eq.bands[i],
-                    onChange = { nb -> repo.setBand(i) { nb } },
-                    onTouching = { touching = it },
-                    onClose = { selected = -1 },
-                )
+                val list = eq.editable()
+                if (list.isNotEmpty()) {
+                    val i = selected.coerceIn(0, list.lastIndex)
+                    BandEditor(
+                        index = i,
+                        band = list[i],
+                        parametric = eq.parametric,
+                        onChange = { nb -> if (eq.parametric) repo.setParam(i) { nb } else repo.setBand(i) { nb } },
+                        onRemove = {
+                            repo.removeParam(i)
+                            selected = -1
+                        },
+                        onTouching = { touching = it },
+                        onClose = { selected = -1 },
+                    )
+                }
             }
 
-            ToneCard(eq, repo::setPreamp, repo::setBass, repo::setTreble) { touching = it }
+            ToneCard(eq, repo::setPreamp, repo::setAutoPreamp, repo::setBass, repo::setTreble) { touching = it }
 
             SpatialCard(eq, repo::setSpatial, repo::setSpatialAmount) { touching = it }
 
-            QualityCard(eq, repo::setNormalize, repo::setAutoPreamp, repo::setLimiter, repo::setHiRes)
+            QualityCard(eq, repo::setEnabled, repo::setNormalize, repo::setHiRes)
 
             PrimaryButton(
-                "Dejar todo plano",
+                "Dejar plano este perfil",
                 onClick = {
                     repo.reset()
                     selected = -1
@@ -267,6 +392,63 @@ fun EqualizerScreen() {
         }
     }
 }
+
+/** Una banda del modo paramétrico: interruptor, tipo, frecuencia, ganancia y Q. Tocarla la edita. */
+@Composable
+private fun ParamRow(
+    band: EqBand,
+    selected: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onClick: () -> Unit,
+) {
+    val c = LocalBismo.current
+    val shape = RoundedCornerShape(14.dp)
+    val fade = if (band.on) 1f else 0.4f
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(shape, strong = true, shadow = false)
+            .then(if (selected) Modifier.border(1.5.dp, c.accent, shape) else Modifier)
+            .clip(shape)
+            .clickable { onClick() }
+            .padding(start = 4.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Switch(
+            checked = band.on,
+            onCheckedChange = onToggle,
+            colors = switchColors(),
+            modifier = Modifier.scale(0.78f),
+        )
+        Text(
+            typeShort(band.type),
+            style = NumSmall,
+            color = c.text,
+            textAlign = TextAlign.Center,
+            modifier =
+                Modifier
+                    .graphicsLayer { alpha = fade }
+                    .width(34.dp)
+                    .border(1.dp, c.muted.copy(alpha = 0.35f), RoundedCornerShape(6.dp))
+                    .padding(vertical = 3.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Row(Modifier.weight(1f).graphicsLayer { alpha = fade }, verticalAlignment = Alignment.CenterVertically) {
+            Text("${fmtFreq(band.freq)}Hz", style = Num, color = c.text, modifier = Modifier.weight(1f))
+            Text("${fmtDb(band.gainDb)} dB", style = Num, color = c.accent, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            Text("Q ${fmtQ(band.q)}", style = Num, color = c.muted, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+private fun typeShort(t: FilterType): String =
+    when (t) {
+        FilterType.PEAK -> "PK"
+        FilterType.LOW_SHELF -> "LS"
+        FilterType.HIGH_SHELF -> "HS"
+    }
+
+private val WARN = Color(0xFFE0A040)
 
 /** Fila de ajustes de fábrica que se desliza de lado. */
 @Composable
@@ -315,11 +497,11 @@ private fun Display(
     val fg = fgFor(c)
     val measurer = rememberTextMeasurer()
     val curve = remember(eq) { responseCurve(eq) }
-    val bands by rememberUpdatedState(eq.bands)
+    val bands by rememberUpdatedState(eq.editable())
     val sel by rememberUpdatedState(selected)
     val select by rememberUpdatedState(onSelect)
     val labelStyle = NumSmall.copy(color = fg.copy(alpha = if (c.dark) 0.45f else 0.55f), fontSize = 10.sp)
-    val band = eq.bands.getOrNull(selected)
+    val band = eq.editable().getOrNull(selected)
 
     Column(
         Modifier
@@ -337,7 +519,11 @@ private fun Display(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (band == null) {
-                Text("Toca un punto para elegir la banda", style = T.small, color = fg.copy(alpha = 0.55f))
+                Text(
+                    if (eq.editable().isEmpty()) "Sin bandas: añade una abajo o importa de AutoEQ" else "Toca un punto para elegir la banda",
+                    style = T.small,
+                    color = fg.copy(alpha = 0.55f),
+                )
             } else {
                 Text("${fmtFreq(band.freq)}Hz", style = NumBig, color = fg)
                 Spacer(Modifier.width(14.dp))
@@ -386,7 +572,7 @@ private fun Display(
             }
 
             // Guía vertical punteada desde la banda elegida.
-            eq.bands.getOrNull(selected)?.let { b ->
+            eq.editable().getOrNull(selected)?.let { b ->
                 val x = freqToX(b.freq, w)
                 drawLine(
                     glow.copy(alpha = 0.45f),
@@ -426,9 +612,13 @@ private fun Display(
             drawPath(line, glow, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
 
             // Puntos de las bandas.
-            eq.bands.forEachIndexed { i, b ->
+            eq.editable().forEachIndexed { i, b ->
                 val p = Offset(freqToX(b.freq, w), dbToY(b.gainDb, h))
-                if (i == selected) {
+                if (!b.on) {
+                    // Banda apagada: un punto gris, no suma a la curva.
+                    drawCircle(ink, radius = 5.dp.toPx(), center = p)
+                    drawCircle(fg.copy(alpha = 0.35f), radius = 5.dp.toPx(), center = p, style = Stroke(1.5.dp.toPx()))
+                } else if (i == selected) {
                     drawCircle(glow.copy(alpha = 0.2f), radius = 17.dp.toPx(), center = p)
                     drawCircle(glow, radius = 7.dp.toPx(), center = p)
                     drawCircle(ink, radius = 2.5.dp.toPx(), center = p)
@@ -651,11 +841,15 @@ private fun Knob(
 private fun BandEditor(
     index: Int,
     band: EqBand,
+    parametric: Boolean,
     onChange: (EqBand) -> Unit,
+    onRemove: () -> Unit,
     onTouching: (Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
     val c = LocalBismo.current
+    // Valor "normal" de la frecuencia: en el gráfico la de su barra; en el paramétrico la que tiene.
+    val homeFreq = if (parametric) band.freq else EqSettings.FREQS.getOrElse(index) { band.freq }
     Column(
         Modifier
             .fillMaxWidth()
@@ -672,10 +866,8 @@ private fun BandEditor(
                 modifier =
                     Modifier
                         .clip(Corners.button)
-                        .clickable {
-                            val f = EqSettings.FREQS.getOrElse(index) { band.freq }
-                            onChange(EqBand(f, 0f, DEFAULT_Q, FilterType.PEAK))
-                        }.padding(horizontal = 10.dp, vertical = 8.dp),
+                        .clickable { onChange(EqBand(homeFreq, 0f, DEFAULT_Q, FilterType.PEAK, band.on)) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
             )
             Spacer(Modifier.width(4.dp))
             IconChip(BI.Close, onClose, description = "Cerrar el editor de banda")
@@ -683,7 +875,7 @@ private fun BandEditor(
 
         val types = listOf(FilterType.PEAK, FilterType.LOW_SHELF, FilterType.HIGH_SHELF)
         Segmented(
-            listOf("Campana", "Graves", "Agudos"),
+            listOf("Campana (PK)", "Graves (LS)", "Agudos (HS)"),
             types.indexOf(band.type).coerceAtLeast(0),
             { onChange(band.copy(type = types[it])) },
         )
@@ -704,8 +896,8 @@ private fun BandEditor(
                 unit = "Hz",
                 fraction = freqToFraction(band.freq),
                 origin = 0f,
-                onSet = { onChange(band.copy(freq = fractionToFreq(it).roundToInt().toFloat())) },
-                onReset = { onChange(band.copy(freq = EqSettings.FREQS.getOrElse(index) { band.freq })) },
+                onSet = { onChange(band.copy(freq = roundFreq(fractionToFreq(it)))) },
+                onReset = { onChange(band.copy(freq = homeFreq)) },
                 onTouching = onTouching,
             )
             Knob(
@@ -722,27 +914,60 @@ private fun BandEditor(
                 label = "Ancho",
                 value = fmtQ(band.q),
                 unit = "Q",
-                fraction = (band.q - Q_MIN) / (Q_MAX - Q_MIN),
+                fraction = qToFraction(band.q),
                 origin = 0f,
-                onSet = { onChange(band.copy(q = ((Q_MIN + it * (Q_MAX - Q_MIN)) * 20f).roundToInt() / 20f)) },
+                onSet = { onChange(band.copy(q = fractionToQ(it))) },
                 onReset = { onChange(band.copy(q = DEFAULT_Q)) },
                 onTouching = onTouching,
             )
         }
-        Text("Un ancho más bajo afecta una zona más amplia. Doble toque en una perilla la devuelve a su valor normal.", style = T.tiny, color = c.muted)
+        Text(
+            "Ganancia de −12 a +12 dB y ancho (Q) de 0,3 a 10: más bajo afecta una zona más amplia. Doble toque en una perilla la devuelve a su valor normal.",
+            style = T.tiny,
+            color = c.muted,
+        )
+        if (parametric) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = band.on, onCheckedChange = { onChange(band.copy(on = it)) }, colors = switchColors())
+                Spacer(Modifier.width(10.dp))
+                Text(if (band.on) "Encendida" else "Apagada (no suena)", style = T.body, color = c.text, modifier = Modifier.weight(1f))
+                Text(
+                    "Quitar banda",
+                    style = T.label,
+                    color = c.err,
+                    modifier =
+                        Modifier
+                            .clip(Corners.button)
+                            .clickable { onRemove() }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+        }
     }
 }
 
-/** Preamplificador, graves y agudos como perillas. */
+/** Frecuencia redondeada como la escribe AutoEQ: entera, y de a 10 Hz por encima de 1 kHz. */
+private fun roundFreq(f: Float): Float = if (f >= 1000f) (f / 10f).roundToInt() * 10f else f.roundToInt().toFloat()
+
+// El ancho (Q) va en escala logarítmica: así 0,3–1 ocupa tanto recorrido como 3–10.
+private val LOG_Q_SPAN = ln(MAX_Q / MIN_Q)
+
+private fun qToFraction(q: Float): Float = (ln(q.coerceIn(MIN_Q, MAX_Q) / MIN_Q) / LOG_Q_SPAN).coerceIn(0f, 1f)
+
+private fun fractionToQ(t: Float): Float = ((MIN_Q * (MAX_Q / MIN_Q).pow(t.coerceIn(0f, 1f))) * 100f).roundToInt() / 100f
+
+/** Preamplificador (automático o manual de −12 a 0 dB), graves y agudos como perillas. */
 @Composable
 private fun ToneCard(
     eq: EqSettings,
     onPreamp: (Float) -> Unit,
+    onAutoPreamp: (Boolean) -> Unit,
     onBass: (Float) -> Unit,
     onTreble: (Float) -> Unit,
     onTouching: (Boolean) -> Unit,
 ) {
     val c = LocalBismo.current
+    val pre = eq.effectivePreampDb
     Column(
         Modifier
             .fillMaxWidth()
@@ -750,17 +975,24 @@ private fun ToneCard(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Tono", style = T.h2, color = c.text)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Preamp y tono", style = T.h2, color = c.text, modifier = Modifier.weight(1f))
+            Text("Automático", style = T.label, color = if (eq.autoPreamp) c.accent else c.muted)
+            Spacer(Modifier.width(8.dp))
+            Switch(checked = eq.autoPreamp, onCheckedChange = onAutoPreamp, colors = switchColors())
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             Knob(
-                label = "Preamp",
-                value = fmtDb(eq.preampDb),
+                label = if (eq.autoPreamp) "Preamp (auto)" else "Preamp",
+                value = fmtDb(pre),
                 unit = "dB",
-                fraction = (eq.preampDb + MAX_GAIN_DB) / (2f * MAX_GAIN_DB),
-                origin = 0.5f,
-                onSet = { onPreamp(snapDb(it * 2f * MAX_GAIN_DB - MAX_GAIN_DB)) },
-                onReset = { onPreamp(0f) },
+                fraction = ((pre - MIN_PREAMP_DB) / -MIN_PREAMP_DB).coerceIn(0f, 1f),
+                origin = 1f,
+                // Con el automático la perilla solo muestra lo que se aplica.
+                onSet = { if (!eq.autoPreamp) onPreamp(snapPreamp(MIN_PREAMP_DB + it * -MIN_PREAMP_DB)) },
+                onReset = { if (!eq.autoPreamp) onPreamp(0f) },
                 onTouching = onTouching,
+                modifier = Modifier.graphicsLayer { alpha = if (eq.autoPreamp) 0.6f else 1f },
             )
             Knob(
                 label = "Graves",
@@ -783,17 +1015,24 @@ private fun ToneCard(
                 onTouching = onTouching,
             )
         }
+        val top = eq.headroomDb
         Text(
-            if (eq.autoPreamp) {
-                "El preamp automático ya deja el espacio para las bandas; esta perilla suma o resta encima."
-            } else {
-                "Si subes mucho las bandas, baja el preamp para dejar espacio."
+            when {
+                eq.autoPreamp && top < 0.25f -> "Automático: ninguna banda sube el volumen, así que no baja nada."
+                eq.autoPreamp -> "Automático: baja ${fmtDb(-top)} dB, justo lo que más sube la curva, para que nada se sature. El limitador atrapa lo que se escape."
+                top > -eq.preampDb + 0.25f ->
+                    "Manual: la curva sube hasta +${fmtDb(top).trimStart('+')} dB y el preamp baja ${fmtDb(eq.preampDb)} dB; " +
+                        "el limitador evita que se sature, pero conviene bajarlo más."
+                else -> "Manual: de −12 a 0 dB. Con AutoEQ se usa el preamp del archivo."
             },
             style = T.tiny,
             color = c.muted,
         )
     }
 }
+
+/** El preamp manual va de −12 a 0 dB, de a 0,1 dB (como los de AutoEQ). */
+private fun snapPreamp(db: Float): Float = (db.coerceIn(MIN_PREAMP_DB, 0f) * 10f).roundToInt() / 10f
 
 /** Sonido 3D: elegir el modo y con cuánta fuerza se aplica. */
 @Composable
@@ -864,13 +1103,12 @@ private fun SpatialCard(
     }
 }
 
-/** Calidad del sonido: volumen parejo, preamp automático, limitador (con su medidor) y alta precisión. */
+/** Calidad del sonido: ecualizador encendido, volumen parejo, limitador (siempre listo, con su medidor) y alta precisión. */
 @Composable
 private fun QualityCard(
     eq: EqSettings,
+    onEnabled: (Boolean) -> Unit,
     onNormalize: (Boolean) -> Unit,
-    onAutoPreamp: (Boolean) -> Unit,
-    onLimiter: (Boolean) -> Unit,
     onHiRes: (Boolean) -> Unit,
 ) {
     val c = LocalBismo.current
@@ -885,6 +1123,13 @@ private fun QualityCard(
     ) {
         Text("Calidad", style = T.h2, color = c.text)
         OutputBadge()
+        SwitchRow(
+            icon = BI.Sliders,
+            title = "Ecualizador",
+            detail = if (eq.enabled) "Encendido: la curva y el preamp del perfil se aplican" else "Apagado: la música suena sin la curva ni el preamp",
+            checked = eq.enabled,
+            onChange = onEnabled,
+        )
         val songGain = songGainDb()
         val thisSong = if (eq.normalize && songGain != null) ". Esta canción: ${fmtDb(songGain)} dB" else ""
         SwitchRow(
@@ -902,31 +1147,24 @@ private fun QualityCard(
             checked = eq.normalize,
             onChange = onNormalize,
         )
-        SwitchRow(
-            icon = BI.Sliders,
-            title = "Preamp automático",
-            detail =
-                when {
-                    !eq.autoPreamp -> "Baja el volumen lo justo para que las bandas subidas no distorsionen"
-                    eq.headroomDb < 0.25f -> "Ahora no hace falta: ninguna banda sube el volumen"
-                    else -> "Bajando ${fmtDb(-eq.headroomDb)} dB para que las bandas subidas no distorsionen"
-                },
-            checked = eq.autoPreamp,
-            onChange = onAutoPreamp,
-        )
-        SwitchRow(
-            icon = BI.Shield,
-            title = "Limitador",
-            detail =
-                when {
-                    !eq.limiter -> "Baja el volumen un instante cuando un pico se pasaría del máximo"
-                    limiting >= 0.3f -> "Actuando: ${fmtDb(-limiting)} dB. Si pasa seguido, baja el preamp o las bandas"
-                    else -> "Listo: solo actúa cuando un pico se pasaría del máximo"
-                },
-            checked = eq.limiter,
-            onChange = onLimiter,
-            highlight = eq.limiter && limiting >= 0.3f,
-        )
+        // El limitador ya no se apaga: está activo con el ecualizador, el volumen parejo o el 3D.
+        val limiterOn = eq.enabled || eq.normalize || eq.spatial != "OFF"
+        Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(BI.Shield, null, tint = if (limiting >= 0.3f) c.accent else c.muted, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Limitador suave", style = T.body, color = c.text)
+                Text(
+                    when {
+                        !limiterOn -> "En reposo: no hay nada que pueda subir el volumen"
+                        limiting >= 0.3f -> "Actuando: ${fmtDb(-limiting)} dB. Si pasa seguido, baja el preamp o las bandas"
+                        else -> "Listo: si un pico se pasaría del máximo, lo baja un instante en vez de recortarlo"
+                    },
+                    style = T.tiny,
+                    color = if (limiting >= 0.3f) c.accent else c.muted,
+                )
+            }
+        }
         SwitchRow(
             icon = BI.Wave,
             title = "Alta precisión (32 bits)",
@@ -1157,7 +1395,8 @@ private fun nearestBand(
 private fun responseCurve(eq: EqSettings): FloatArray {
     val fs = 48000.0
     val filters =
-        eq.filters()
+        // La curva del perfil, aunque el A/B esté en "A" (así se ve qué se está comparando).
+        eq.curveFilters()
             .filter { abs(it.gainDb) >= 0.05f }
             .map { BiquadCoefs.design(it.type, it.freq.toDouble(), it.gainDb.toDouble(), it.q.toDouble(), fs) }
     return FloatArray(CURVE_POINTS) { i ->

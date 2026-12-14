@@ -33,6 +33,8 @@ app/src/main/java/com/bismopower/app/
   library/LoudnessScanner  LoudnessStore (caché en archivo) + medición de canciones en segundo plano
   audio/Biquad.kt          Fórmulas de los filtros (Audio EQ Cookbook) y respuesta en dB
   audio/EqSettings.kt      Ajustes del ecualizador (inmutables), presets, guardar/leer como texto
+  audio/EqProfiles.kt      Perfiles con nombre (EqProfile, los de fábrica) y AutoEq (leer/escribir ParametricEQ.txt)
+  ui/sheets/EqSheets.kt    Hojas del ecualizador: perfiles, menú de perfil, nombre, importar AutoEQ, hoja rápida, AbToggle
   data/EqRepository.kt     Estado del ecualizador: lo guarda (DataStore "equalizer") y lo aplica
   ui/equalizer/            Pantalla del ecualizador (visor oscuro con curva, faders, perillas)
   ui/settings/FolderPicker Elegir carpetas de música (overlay desde Biblioteca o Ajustes)
@@ -268,6 +270,43 @@ Reglas:
 - 2c (hecha) Cola reordenable (asa ≡), temporizador para dormir y búsqueda en la
   Biblioteca (sin tildes, varias palabras a la vez: canciones, artistas y álbumes)
 - Pendiente del ecualizador: presets propios con nombre, onda real en el reproductor
+
+**Ecualizador 2: paramétrico, perfiles y AutoEQ**
+- Motor igual que antes (`ParametricEq`/`EqEngine`: biquads RBJ en Double, recibe 16 bits o float y
+  entrega float; con "Alta precisión" el FLAC de 24 bits no pasa por 16). Sin `audiofx` ni offload:
+  `PlaybackService` lo deja apagado explícito (`AUDIO_OFFLOAD_MODE_DISABLED`), porque con offload se
+  salta la cadena de efectos
+- Dos modos (`EqSettings.mode`): gráfico (las 10 `bands` fijas, faders y presets de siempre) y
+  paramétrico (`params`, 0–15 bandas libres, `MAX_PARAM_BANDS`). `EqBand.on` apaga una banda.
+  Rangos: ±12 dB (`MAX_GAIN_DB`), Q 0,3–10 (`MIN_Q`/`MAX_Q`, perilla en escala log), 20 Hz–20 kHz.
+  `addParam` pone la banda nueva en el hueco más grande (en escala log)
+- Preamp: automático = −subida máxima de la curva (`headroomDb`; ya NO suma la perilla encima),
+  manual = −12 a 0 dB. El limitador ya no tiene interruptor (lo pidió el usuario): siempre activo
+  con EQ, volumen parejo o 3D (`PeakLimiter.isOn`); el campo `limiter` queda sin uso
+- A/B (`compareOff`): "A" quita la curva pero deja el preamp, así se compara al mismo volumen
+  (medido con kotlinc: AK6 en A = −4 dB parejo; en B, −4,1 dB a 5 kHz y +2,6 a 1 kHz encima).
+  `curveFilters()` = la curva aunque esté en A (la usan la gráfica y `headroomDb`); `filters()` = lo
+  que suena
+- Perfiles (`EqProfile`, DataStore "equalizer": claves `profiles`, `routes`, `auto_output`): la curva
+  vive en el perfil activo (`EqSettings.profile`); `EqRepository.set` copia cada cambio a su perfil.
+  De fábrica: Plano, "KZ AK6 (inicial)" (paramétrico, preamp −4, valores leídos a ojo por el usuario)
+  y "KZ EDX Pro" VACÍO con aviso (`note`): el usuario no quiere valores inventados. El ajuste gráfico
+  "KZ EDX Pro (Hi-Res Vocal & Balance)" (sus valores de antes) se quedó entre los presets. La
+  primera vez, si había una curva propia, se guarda como "Mi ajuste"
+- Según la salida: `OutputMonitor.route` (con cable, "Bluetooth: nombre", nombre del DAC USB,
+  altavoz) → `routes`. Con "Cambiar solo según la salida", elegir un perfil lo asocia a la salida
+  actual y al cambiar de salida se pone solo
+- AutoEQ (`AutoEq.parse/export`): "Preamp: x dB" y "Filter n: ON|OFF PK|LSC|HSC Fc … Hz Gain … dB Q …"
+  (también PEQ/LS/HS, sin Q, coma decimal y "1,800 Hz" como mil ochocientos; otros tipos se saltan,
+  más de 15 se cortan, se ajustan a los rangos). Importar = perfil paramétrico con el preamp del
+  archivo (automático si no trae). Exportar escribe el mismo formato (archivo .txt o compartir/copiar).
+  Probado con kotlinc (leer, exportar, guardar/leer perfiles y ajustes viejos)
+- Pantalla: A/B arriba, chip del perfil (abre `Sheet.EqProfiles`), aviso del perfil vacío con
+  "Importar", Gráfico/Paramétrico, curva con los puntos del modo (apagadas en gris), lista de bandas
+  (`ParamRow`: interruptor, PK/LS/HS, Hz, dB, Q) + "Añadir banda", editor con "Quitar banda",
+  "Preamp y tono" (interruptor Automático) y Calidad (interruptor del ecualizador + medidor del
+  limitador). En el reproductor el botón del ecualizador abre `Sheet.EqQuick` (A/B, perfiles y
+  "Abrir el ecualizador completo"); el de la salida sigue abriendo la pantalla completa
 
 **Fase 3 (hecha)**
 - Ecualizador: la curva ya no se arrastra; tocar un punto solo elige la banda (se edita

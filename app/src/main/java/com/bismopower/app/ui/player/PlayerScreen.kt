@@ -153,6 +153,8 @@ fun PlayerScreen(
     val coverVersion by CustomCovers.changes.collectAsStateWithLifecycle()
     val s = remember(live, track, coverVersion) { if (track != null) live.copy(artwork = track.artUri().toString()) else live }
     val sheets = LocalSheets.current
+    // El botón del ecualizador abre la hoja rápida (A/B y perfiles); desde ahí, el completo.
+    val openEqQuick = { sheets.open(Sheet.EqQuick(onOpenEqualizer)) }
     val favs by app.playlists.favoriteIds.collectAsStateWithLifecycle(initialValue = emptySet())
     val sleep by app.sleepTimer.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -261,6 +263,7 @@ fun PlayerScreen(
                     closeEnd = closeEnd,
                     onQueue = { queueOpen = true },
                     onOpenEqualizer = onOpenEqualizer,
+                    onQuickEqualizer = openEqQuick,
                     viz = vizSlot,
                     lyrics = lyricsSlot,
                 )
@@ -388,7 +391,7 @@ fun PlayerScreen(
                     onFavorite = { if (id != null) app.appScope.launch { app.playlists.toggleFavorite(id) } },
                     onAddToList = { if (id != null) sheets.open(Sheet.AddToPlaylist(listOf(id))) },
                     onTimer = { sheets.open(Sheet.SleepTimer) },
-                    onEqualizer = onOpenEqualizer,
+                    onEqualizer = openEqQuick,
                 )
                 Spacer(Modifier.height(8.dp))
             }
@@ -1016,6 +1019,7 @@ private fun PortadaPlayer(
     closeEnd: () -> Unit,
     onQueue: () -> Unit,
     onOpenEqualizer: () -> Unit,
+    onQuickEqualizer: () -> Unit,
     viz: @Composable (Modifier) -> Unit,
     lyrics: @Composable (Modifier) -> Unit,
 ) {
@@ -1173,7 +1177,7 @@ private fun PortadaPlayer(
                         onView(if (view == "VIZ") "COVER" else "VIZ")
                     }
                     ToggleIcon(BI.Headphones, "Salida de audio y calidad", false, colors.accent, onOpenEqualizer)
-                    ToggleIcon(BI.Sliders, "Ecualizador", false, colors.accent, onOpenEqualizer)
+                    ToggleIcon(BI.Sliders, "Ecualizador", false, colors.accent, onQuickEqualizer)
                     ToggleIcon(BI.Queue, "Abrir la cola", false, colors.accent, onQueue)
                 }
                 val outText =

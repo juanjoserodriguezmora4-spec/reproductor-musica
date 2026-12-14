@@ -191,6 +191,29 @@ sealed interface Sheet {
         val track: TrackEntity,
     ) : Sheet
 
+    /** Perfiles del ecualizador (lista, nuevo, importar, según la salida). */
+    data object EqProfiles : Sheet
+
+    /** Opciones de un perfil: usar, renombrar, duplicar, importar en él, exportar, borrar. */
+    data class EqProfileMenu(
+        val name: String,
+    ) : Sheet
+
+    /** Nombre de un perfil: nuevo ([old] = null) o cambiarle el nombre. */
+    data class EqName(
+        val old: String?,
+    ) : Sheet
+
+    /** Importar el "ParametricEQ.txt" de AutoEQ (en [target] si viene). */
+    data class EqImport(
+        val target: String?,
+    ) : Sheet
+
+    /** Hoja rápida del reproductor: A/B y perfiles; [onOpenFull] lleva a la pantalla completa. */
+    data class EqQuick(
+        val onOpenFull: () -> Unit,
+    ) : Sheet
+
     /** Elegir de qué proveedor de internet sale la letra de esta canción. */
     data class LyricsProviders(
         val track: TrackEntity,
@@ -295,6 +318,11 @@ fun SheetHost(controller: SheetController) {
                             is Sheet.TrackInfo -> TrackInfoSheet(sheet)
                             is Sheet.LyricsOffset -> LyricsOffsetSheet(sheet)
                             is Sheet.CoverSearch -> CoverSearchSheet(sheet, controller)
+                            Sheet.EqProfiles -> EqProfilesSheet(controller)
+                            is Sheet.EqProfileMenu -> EqProfileMenuSheet(sheet, controller)
+                            is Sheet.EqName -> EqNameSheet(sheet, controller)
+                            is Sheet.EqImport -> EqImportSheet(sheet, controller)
+                            is Sheet.EqQuick -> EqQuickSheet(sheet, controller)
                             is Sheet.LyricsProviders -> LyricsProvidersSheet(sheet, controller)
                             null -> Unit
                         }
@@ -1427,7 +1455,7 @@ fun TrackMoreButton(
 }
 
 @Composable
-private fun SheetTitle(text: String) {
+internal fun SheetTitle(text: String) {
     Text(
         text,
         style = T.h2,
@@ -1439,7 +1467,7 @@ private fun SheetTitle(text: String) {
 }
 
 @Composable
-private fun SheetRow(
+internal fun SheetRow(
     icon: ImageVector,
     text: String,
     highlight: Boolean = false,
