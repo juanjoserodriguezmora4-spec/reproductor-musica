@@ -22,6 +22,7 @@ import com.bismopower.app.library.PlaylistRepository
 import com.bismopower.app.library.TrackArtFetcher
 import com.bismopower.app.library.CustomCovers
 import com.bismopower.app.player.PlayerConnection
+import com.bismopower.app.player.QueueStore
 import com.bismopower.app.player.SleepTimer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +69,8 @@ class AppContainer(
     val db = BismoDatabase.build(app)
     val settings = SettingsRepository(app)
     val library = LibraryRepository(app, db, settings)
-    val player = PlayerConnection(app)
+    val queueStore = QueueStore(app, db.tracks())
+    val player = PlayerConnection(app, queueStore)
 
     /** Listas de reproducción, favoritas y lo más escuchado. */
     val playlists = PlaylistRepository(db)

@@ -53,6 +53,7 @@ app/src/main/java/com/bismopower/app/
   player/PlayCounter       Cuenta una reproducción a los 30 s (o la mitad si es más corta)
   player/SleepTimer        Temporizador con fundido de 20 s; también "al terminar la canción"
   player/Crossfader        Fundido entre canciones con un segundo ExoPlayer (ver Fase 3)
+  player/QueueStore        Guarda y restaura la última cola, canción y posición (`playback_queue.tsv`)
   library/LyricsParser     LRC + letras incluidas en el archivo (ID3 USLT, Vorbis LYRICS, M4A ©lyr)
   library/LyricsRepository Busca la letra: pegada → .lrc al lado → carpeta de letras (SAF) → incluida → internet; desfase por canción
   library/Lrclib.kt        Letras de LRCLIB (lrclib.net, API abierta): /api/get exacto y /api/search; limpia títulos de YouTube
@@ -595,9 +596,18 @@ Reglas:
   arrastrar salta a la primera canción de la letra (o la siguiente letra que tenga); "#" =
   números y símbolos (van arriba). La Ñ va con la N (`initial` quita las tildes)
 
+**Reanudar la última cola**
+- `QueueStore` + `QueueSaver` guardan la cola, canción, posición, aleatorio, repetir y `fromSongs`
+  en `filesDir/playback_queue.tsv` de forma atómica (cada 5 s mientras suena y al pausar, saltar,
+  cambiar la cola o cerrar el servicio). `loadResolved` consulta `TrackDao.byIds` en bloques de 500
+  y ajusta el índice si alguna canción fue borrada
+- `PlaybackService` restaura la cola en pausa al abrir la app o conectar el widget sin robar el foco
+  de audio, e implementa `onPlaybackResumption` + `MediaButtonReceiver` para reanudar desde
+  audífonos Bluetooth o controles del sistema. `PlayerWidget` y `WidgetSync` conservan la última
+  canción y carátula incluso tras cerrar el servicio o reiniciar el teléfono
+
 **Ideas para después**
 - Volumen parejo por álbum (que un álbum conserve sus diferencias) y elegir el nivel objetivo
-- Reanudar la última cola al abrir (onPlaybackResumption) y que el widget pueda arrancarla
 - Motor nativo (C++/Oboe), onda real en el reproductor, presets propios del ecualizador
 
 ## Compilar

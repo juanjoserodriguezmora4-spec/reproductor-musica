@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.Player
+import com.bismopower.app.container
 import com.bismopower.app.library.ArtLoader
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -43,14 +44,34 @@ class WidgetSync(
 
     fun attach() {
         player.addListener(listener)
-        push()
+        // Si hay una cola por restaurar, esperamos unos milisegundos para no parpadear a "Sin reproducir".
+        if (player.currentMediaItem != null || context.container.queueStore.serviceRestore?.isCompleted != false) {
+            push()
+        }
     }
+
+    fun sync() = push()
 
     fun release() {
         player.removeListener(listener)
         executor.shutdownNow()
         main.removeCallbacksAndMessages(null)
-        WidgetUpdater.push(context, WidgetState.IDLE)
+        if (player.currentMediaItem != null) {
+            val meta = player.mediaMetadata
+            val uri = meta.artworkUri
+            WidgetUpdater.push(
+                context,
+                WidgetState(
+                    hasMedia = true,
+                    title = meta.title?.toString().orEmpty(),
+                    artist = meta.artist?.toString().orEmpty(),
+                    playing = false,
+                    art = if (uri == artFor) art else null,
+                ),
+            )
+        } else {
+            WidgetUpdater.push(context, WidgetState.IDLE)
+        }
     }
 
     private fun push() {

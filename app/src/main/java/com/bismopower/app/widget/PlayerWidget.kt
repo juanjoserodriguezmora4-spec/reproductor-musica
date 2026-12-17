@@ -7,13 +7,19 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.widget.RemoteViews
+import androidx.media3.common.Player
 import com.bismopower.app.R
 import com.bismopower.app.container
+import com.bismopower.app.library.ArtLoader
 import com.bismopower.app.player.EXTRA_ROUTE
 import com.bismopower.app.ui.MainActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Lo que muestra el widget. */
@@ -54,17 +60,38 @@ class PlayerWidget : AppWidgetProvider() {
             super.onReceive(context, intent)
             return
         }
-        // goAsync: el aviso puede esperar unos segundos a que la app se conecte al reproductor.
+        // goAsync: el aviso puede esperar unos segundos a que la app conecte y restaure la cola.
         val pending = goAsync()
         val finished = AtomicBoolean(false)
         val finish = { if (finished.compareAndSet(false, true)) pending.finish() }
-        context.container.player.command { c ->
-            when (action) {
-                ACTION_TOGGLE -> if (c.isPlaying) c.pause() else c.play()
-                ACTION_NEXT -> c.seekToNext()
-                ACTION_PREV -> c.seekToPrevious()
+        val app = context.container
+        app.player.command { c ->
+            app.appScope.launch(Dispatchers.Main) {
+                try {
+                    app.queueStore.awaitServiceRestore()
+                    if (c.mediaItemCount > 0) {
+                        when (action) {
+                            ACTION_TOGGLE ->
+                                if (c.isPlaying) {
+                                    c.pause()
+                                } else {
+                                    if (c.playbackState == Player.STATE_IDLE) c.prepare()
+                                    c.play()
+                                }
+                            ACTION_NEXT -> {
+                                if (c.playbackState == Player.STATE_IDLE) c.prepare()
+                                c.seekToNext()
+                            }
+                            ACTION_PREV -> {
+                                if (c.playbackState == Player.STATE_IDLE) c.prepare()
+                                c.seekToPrevious()
+                            }
+                        }
+                    }
+                } finally {
+                    finish()
+                }
             }
-            finish()
         }
         Handler(Looper.getMainLooper()).postDelayed({ finish() }, 8_000)
     }
@@ -91,7 +118,48 @@ object WidgetUpdater {
         runCatching { manager.updateAppWidget(ids, build(context, state)) }
     }
 
-    fun pushLast(context: Context) = push(context, last ?: WidgetState.IDLE)
+    fun pushLast(context: Context) {
+        val current = last
+        if (current != null) {
+            push(context, current)
+            return
+        }
+        // Tras reiniciar el teléfono o cerrar el proceso, recupera la última canción guardada.
+        val appContext = context.applicationContext
+        val app = appContext.container
+        app.appScope.launch(Dispatchers.IO) {
+            val saved = app.queueStore.peekNowPlaying()
+            if (saved == null) {
+                withContext(Dispatchers.Main) {
+                    if (last == null) push(appContext, WidgetState.IDLE)
+                }
+                return@launch
+            }
+            val initial =
+                WidgetState(
+                    hasMedia = true,
+                    title = saved.title,
+                    artist = saved.artist,
+                    playing = false,
+                    art = null,
+                )
+            withContext(Dispatchers.Main) {
+                if (last == null) push(appContext, initial)
+            }
+            val bitmap =
+                saved.artworkUri?.let { raw ->
+                    runCatching { ArtLoader.load(appContext, Uri.parse(raw), RESTORE_ART_PX) }.getOrNull()
+                }
+            if (bitmap != null) {
+                withContext(Dispatchers.Main) {
+                    val cur = last
+                    if (cur == null || (!cur.playing && cur.art == null && cur.title == saved.title)) {
+                        push(appContext, initial.copy(art = bitmap))
+                    }
+                }
+            }
+        }
+    }
 
     private fun build(
         context: Context,
@@ -167,4 +235,6 @@ object WidgetUpdater {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
     }
+
+    private const val RESTORE_ART_PX = 220
 }

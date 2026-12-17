@@ -84,6 +84,7 @@ fun TrackEntity.toMediaItem(): MediaItem {
 /** Conecta la interfaz con el servicio de reproducción. Todas las llamadas van en el hilo principal. */
 class PlayerConnection(
     private val app: Application,
+    private val queueStore: QueueStore,
 ) {
     private var future: ListenableFuture<MediaController>? = null
     var controller: MediaController? = null
@@ -204,12 +205,6 @@ class PlayerConnection(
 
     fun position(): Long = controller?.currentPosition ?: 0L
 
-    /**
-     * true si la cola salió de la pestaña Canciones: al cambiar ahí el orden (o "Mezclar la lista")
-     * la cola sigue el orden nuevo ([followSongOrder]). Cualquier otro [play] lo apaga.
-     */
-    private var fromSongs = false
-
     /** Reproduce una lista de canciones empezando en [start]. */
     fun play(
         tracks: List<TrackEntity>,
@@ -218,7 +213,7 @@ class PlayerConnection(
         songsTab: Boolean = false,
     ) {
         if (tracks.isEmpty()) return
-        fromSongs = songsTab
+        queueStore.fromSongs = songsTab
         val index = if (shuffle) tracks.indices.random() else start.coerceIn(0, tracks.size - 1)
         withController { c ->
             c.setMediaItems(tracks.map { it.toMediaItem() }, index, 0L)
@@ -235,7 +230,7 @@ class PlayerConnection(
      */
     fun followSongOrder(sorted: List<TrackEntity>) =
         withController { c ->
-            if (!fromSongs || c.shuffleModeEnabled) return@withController
+            if (!queueStore.fromSongs || c.shuffleModeEnabled) return@withController
             val count = c.mediaItemCount
             if (count < 2) return@withController
             val ids = List(count) { c.getMediaItemAt(it).mediaId.toLongOrNull() ?: return@withController }

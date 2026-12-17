@@ -23,9 +23,12 @@ import com.bismopower.app.ui.MainActivity
 import com.bismopower.app.widget.WidgetSync
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -43,6 +46,7 @@ class PlaybackService : MediaSessionService() {
     private var counter: PlayCounter? = null
     private var crossfader: Crossfader? = null
     private var widget: WidgetSync? = null
+    private var queueSaver: QueueSaver? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     @Volatile private var crossfadeMs = 0L
@@ -175,7 +179,15 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        // Mantiene al día el widget de la pantalla de inicio.
+        // Guarda la cola, canción y segundo actual; al arrancar recupera la sesión anterior.
+        val restoreReady = CompletableDeferred<Unit>()
+        app.queueStore.serviceRestore = restoreReady
+        val saver = QueueSaver(player, app.queueStore).also { it.attach() }
+        queueSaver = saver
+        val loadSaved = serviceScope.async { app.queueStore.loadResolved() }
+        var resumptionHandled = false
+
+        // Mantiene al día el widget de la pantalla de inicio (se adjunta después de serviceRestore).
         widget = WidgetSync(this, player).also { it.attach() }
 
         // Carga la carátula de cada canción (también las de Bruma) para la notificación y la pantalla de bloqueo.
@@ -203,19 +215,76 @@ class PlaybackService : MediaSessionService() {
                                     }.toMutableList()
                             return Futures.immediateFuture(resolved)
                         }
+
+                        // Reanuda la última cola al pulsar Play en audífonos Bluetooth o controles del sistema.
+                        override fun onPlaybackResumption(
+                            mediaSession: MediaSession,
+                            controller: MediaSession.ControllerInfo,
+                        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                            resumptionHandled = true
+                            val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+                            serviceScope.launch {
+                                val resolved =
+                                    runCatching {
+                                        if (restoreReady.isCompleted) app.queueStore.loadResolved() else loadSaved.await()
+                                    }.getOrNull()
+                                if (resolved != null && resolved.items.isNotEmpty()) {
+                                    app.queueStore.fromSongs = resolved.fromSongs
+                                    player.repeatMode = resolved.repeat
+                                    player.shuffleModeEnabled = resolved.shuffle
+                                    saver.enable()
+                                    restoreReady.complete(Unit)
+                                    future.set(
+                                        MediaSession.MediaItemsWithStartPosition(
+                                            resolved.items,
+                                            resolved.index,
+                                            resolved.positionMs,
+                                        ),
+                                    )
+                                } else {
+                                    saver.enable()
+                                    restoreReady.complete(Unit)
+                                    widget?.sync()
+                                    future.setException(UnsupportedOperationException("No hay cola guardada"))
+                                }
+                            }
+                            return future
+                        }
                     },
                 ).build()
+
+        // Al abrir la app o tocar el widget restaura la última cola en pausa sin robar el foco de audio.
+        serviceScope.launch {
+            val resolved = runCatching { loadSaved.await() }.getOrNull()
+            if (!resumptionHandled) {
+                if (resolved != null && resolved.items.isNotEmpty() && player.mediaItemCount == 0) {
+                    app.queueStore.fromSongs = resolved.fromSongs
+                    player.repeatMode = resolved.repeat
+                    player.setMediaItems(resolved.items, resolved.index, resolved.positionMs)
+                    player.shuffleModeEnabled = resolved.shuffle
+                    player.prepare()
+                }
+                saver.enable()
+                restoreReady.complete(Unit)
+                widget?.sync()
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        queueSaver?.flushNow()
         val p = session?.player
         if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
         serviceScope.cancel()
+        queueSaver?.release()
+        queueSaver = null
+        container.queueStore.serviceRestore?.complete(Unit)
+        container.queueStore.serviceRestore = null
         counter?.release()
         counter = null
         crossfader?.release()

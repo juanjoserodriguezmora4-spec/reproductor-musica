@@ -110,7 +110,7 @@ fun MiniPlayerBar(
     var position by remember { mutableLongStateOf(0L) }
     val dragX = remember { Animatable(0f) }
     var widthPx by remember { mutableFloatStateOf(1f) }
-    LaunchedEffect(state.currentId, state.isPlaying) {
+    LaunchedEffect(state.currentId, state.isPlaying, state.durationMs) {
         position = connection.position()
         while (state.isPlaying) {
             delay(1000)
