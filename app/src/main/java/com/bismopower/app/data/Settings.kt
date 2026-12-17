@@ -37,6 +37,8 @@ data class AppSettings(
     val playerView: String = "COVER",
     /** Diseño del reproductor: PORTADA (carátula completa arriba) o CLASSIC (carátula al centro). */
     val playerStyle: String = "PORTADA",
+    /** Barra de progreso del reproductor: AUTO (Línea en Portada, Onda en Clásico), WAVE o LINE. */
+    val seekBarStyle: String = "AUTO",
     /** Buscar solas en LRCLIB las letras que falten (lo único que sale del teléfono es título, artista, álbum y duración). */
     val onlineLyrics: Boolean = true,
     /** Canciones quitadas de la biblioteca (menú ⋯ → "Quitar de la biblioteca"); el archivo sigue en el teléfono. */
@@ -88,6 +90,7 @@ class SettingsRepository(
         val SHUFFLE_SEED = longPreferencesKey("shuffle_seed")
         val PLAYER_VIEW = stringPreferencesKey("player_view")
         val PLAYER_STYLE = stringPreferencesKey("player_style")
+        val SEEK_BAR_STYLE = stringPreferencesKey("seek_bar_style")
         val ONLINE_LYRICS = booleanPreferencesKey("online_lyrics")
         val HIDDEN_TRACKS = stringSetPreferencesKey("hidden_tracks")
         val VIZ_STYLE = stringPreferencesKey("viz_style")
@@ -122,6 +125,7 @@ class SettingsRepository(
                 shuffleSeed = p[SHUFFLE_SEED] ?: d.shuffleSeed,
                 playerView = p[PLAYER_VIEW] ?: d.playerView,
                 playerStyle = p[PLAYER_STYLE] ?: d.playerStyle,
+                seekBarStyle = p[SEEK_BAR_STYLE] ?: d.seekBarStyle,
                 onlineLyrics = p[ONLINE_LYRICS] ?: d.onlineLyrics,
                 hiddenTracks = p[HIDDEN_TRACKS] ?: d.hiddenTracks,
                 vizStyle = p[VIZ_STYLE] ?: d.vizStyle,

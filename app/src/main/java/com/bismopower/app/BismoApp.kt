@@ -20,6 +20,7 @@ import com.bismopower.app.library.LoudnessStore
 import com.bismopower.app.library.LyricsRepository
 import com.bismopower.app.library.PlaylistRepository
 import com.bismopower.app.library.TrackArtFetcher
+import com.bismopower.app.library.WaveformStore
 import com.bismopower.app.library.CustomCovers
 import com.bismopower.app.player.PlayerConnection
 import com.bismopower.app.player.QueueStore
@@ -96,6 +97,9 @@ class AppContainer(
     /** Lo fuerte que suena cada canción (para "Volumen parejo") y quien lo mide en segundo plano. */
     val loudness = LoudnessStore(app)
     val loudnessScanner = LoudnessScanner(app, loudness, appScope)
+
+    /** Formas de onda reales de cada canción (caché en disco + extracción bajo demanda). */
+    val waveforms = WaveformStore(app, appScope)
 
     init {
         audioEffects.loudnessOf = { id -> loudness[id] }

@@ -50,6 +50,7 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     @Volatile private var crossfadeMs = 0L
+    @Volatile private var waveActive = false
 
     override fun onCreate() {
         super.onCreate()
@@ -101,9 +102,18 @@ class PlaybackService : MediaSessionService() {
         val app = container
         counter = PlayCounter(player) { id -> app.appScope.launch { app.playlists.recordPlay(id) } }.also { it.attach() }
 
-        // Fundido entre canciones: lee los segundos de Ajustes. No se usa con el temporizador
-        // "al terminar la canción", porque ese necesita que la canción termine sola.
-        serviceScope.launch { app.settings.flow.collect { crossfadeMs = it.crossfadeSec * 1000L } }
+        // Fundido entre canciones y prelectura de ondas reales (solo si la barra de onda está activa).
+        serviceScope.launch {
+            app.settings.flow.collect { s ->
+                crossfadeMs = s.crossfadeSec * 1000L
+                waveActive =
+                    when (s.seekBarStyle) {
+                        "WAVE" -> true
+                        "LINE" -> false
+                        else -> s.playerStyle != "PORTADA"
+                    }
+            }
+        }
 
         // Volumen parejo: el motor necesita saber qué canción suena, y las que vienen se miden antes.
         var lyricsFor: Long? = null
@@ -124,6 +134,7 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             app.loudnessScanner.prioritize(upcoming)
+            if (waveActive) app.waveforms.prefetch(upcoming)
         }
         player.addListener(
             object : Player.Listener {

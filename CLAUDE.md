@@ -32,6 +32,7 @@ app/src/main/java/com/bismopower/app/
   audio/Spatial.kt         Sonido 3D: SpatialMode (modos) y SpatialEngine (ancho, cruce, rebotes, sala)
   audio/Loudness.kt        Medidor de sonoridad (LUFS, norma BS.1770) y cuánto subir/bajar cada canción
   library/LoudnessScanner  LoudnessStore (caché en archivo) + medición de canciones en segundo plano
+  library/WaveformStore    Extracción de la forma de onda real (60 barras RMS+pico) y caché (`waveforms.tsv`)
   audio/Biquad.kt          Fórmulas de los filtros (Audio EQ Cookbook) y respuesta en dB
   audio/EqSettings.kt      Ajustes del ecualizador (inmutables), presets, guardar/leer como texto
   audio/EqProfiles.kt      Perfiles con nombre (EqProfile, los de fábrica) y AutoEq (leer/escribir ParametricEQ.txt)
@@ -79,7 +80,7 @@ app/src/main/java/com/bismopower/app/
   ui/BismoRoot.kt          Pestañas, capa de Haze, hoja del reproductor
   ui/player/PlayerScreen   Reproductor a pantalla completa con gestos (ver abajo); diseños Portada y Clásico
   ui/library/LibraryTarget Pedido para abrir un álbum/artista/carpeta desde el reproductor (AppContainer.libraryTarget)
-  ui/player/WaveSeekBar    Barra de progreso en forma de onda
+  ui/player/WaveSeekBar    Barra de progreso con la forma de onda real de cada canción
   ui/player/QueueSheet     Cola que sube encima del reproductor
   ui/player/PlayerColors   Acento y brillos sacados de la carátula (Palette)
   ui/library, ui/settings, ui/soon
@@ -121,7 +122,7 @@ de la carátula. Sin carátula animada: los "meseros que caminan" de ReChord son
 Music/Spotify sacados con sus APIs privadas; el usuario vio una prueba 3D con IA (MiDaS) y decidió
 no hacer animación.
 `Sheet.PlayerMenu` (botón ⋯ en los dos diseños; en Clásico está al final de la barra de arriba, así se
-puede volver a Portada): diseño, favorita, añadir a lista, letra, buscar/quitar letra de internet,
+puede volver a Portada): diseño, barra de progreso (Línea u Onda, elegible en ambos diseños), favorita, añadir a lista, letra, buscar/quitar letra de internet,
 desfase de la letra (`Sheet.LyricsOffset`), cambiar carátula / volver a la original, temporizador,
 abrir álbum / artista / carpeta (pone `libraryTarget`: `BismoRoot` va a la Biblioteca y cierra el
 reproductor, `LibraryScreen` abre el detalle), información de la canción (`Sheet.TrackInfo`),
@@ -606,9 +607,17 @@ Reglas:
   audífonos Bluetooth o controles del sistema. `PlayerWidget` y `WidgetSync` conservan la última
   canción y carátula incluso tras cerrar el servicio o reiniciar el teléfono
 
+**Onda real en la barra de progreso**
+- `WaveformStore` + `WaveformExtractor` decodifican el audio real (recorrido continuo con submuestreo
+  en canciones de ≤3,5 min, ventanas de 220 ms en canciones largas y lectura PCM directa para WAV) y
+  guardan 60 barras en hexadecimal en `filesDir/waveforms.tsv` (120 caracteres por canción). Solo
+  prelee las siguientes de la cola cuando la barra de onda está activa
+- `AppSettings.seekBarStyle` (`AUTO`, `WAVE`, `LINE`) permite alternar entre **Onda** y **Línea** desde
+  `Sheet.PlayerMenu` (menú ⋯) tanto en **Portada** como en **Clásico**
+
 **Ideas para después**
 - Volumen parejo por álbum (que un álbum conserve sus diferencias) y elegir el nivel objetivo
-- Motor nativo (C++/Oboe), onda real en el reproductor, presets propios del ecualizador
+- Motor nativo (C++/Oboe), presets propios del ecualizador
 
 ## Compilar
 

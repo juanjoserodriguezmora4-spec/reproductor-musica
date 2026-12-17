@@ -409,6 +409,12 @@ private fun ColumnScope.PlayerMenuSheet(
     val fav = t.id in favs
     val settings by app.settings.flow.collectAsState(initial = null)
     val portada = (settings?.playerStyle ?: "PORTADA") == "PORTADA"
+    val wave =
+        when (settings?.seekBarStyle ?: "AUTO") {
+            "WAVE" -> true
+            "LINE" -> false
+            else -> !portada
+        }
 
     Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Thumb(t.artUri(), t.artKey(), Modifier.size(48.dp), corner = 10.dp, icon = BI.Music)
@@ -423,6 +429,10 @@ private fun ColumnScope.PlayerMenuSheet(
     Column(Modifier.heightIn(max = maxH).verticalScroll(rememberScrollState())) {
         SheetRow(BI.Fullscreen, if (portada) "Diseño del reproductor: Portada (cambiar a Clásico)" else "Diseño del reproductor: Clásico (cambiar a Portada)") {
             app.appScope.launch { app.settings.set(SettingsRepository.PLAYER_STYLE, if (portada) "CLASSIC" else "PORTADA") }
+            controller.close()
+        }
+        SheetRow(BI.Wave, if (wave) "Barra de progreso: Onda (cambiar a Línea)" else "Barra de progreso: Línea (cambiar a Onda)") {
+            app.appScope.launch { app.settings.set(SettingsRepository.SEEK_BAR_STYLE, if (wave) "LINE" else "WAVE") }
             controller.close()
         }
         SheetRow(if (fav) BI.HeartFill else BI.Heart, if (fav) "Quitar de favoritas" else "Añadir a favoritas", highlight = fav) {

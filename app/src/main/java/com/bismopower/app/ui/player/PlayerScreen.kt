@@ -172,8 +172,14 @@ fun PlayerScreen(
             appSettings?.vizCustomHue ?: VizPalette.DEFAULT_HUE,
             appSettings?.vizCustomSat ?: VizPalette.DEFAULT_SAT,
         )
-    // Diseño del reproductor (menú ⋯ → "Diseño del reproductor").
+    // Diseño del reproductor y barra de progreso (menú ⋯).
     val style = appSettings?.playerStyle ?: "PORTADA"
+    val useWave =
+        when (appSettings?.seekBarStyle ?: "AUTO") {
+            "WAVE" -> true
+            "LINE" -> false
+            else -> style != "PORTADA"
+        }
     fun setView(mode: String) {
         app.appScope.launch { app.settings.set(SettingsRepository.PLAYER_VIEW, mode) }
     }
@@ -181,7 +187,7 @@ fun PlayerScreen(
     BackHandler(enabled = queueOpen) { queueOpen = false }
 
     var position by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(s.currentId, s.isPlaying) {
+    LaunchedEffect(s.currentId, s.isPlaying, s.durationMs) {
         position = player.position()
         while (s.isPlaying) {
             delay(250)
@@ -248,6 +254,7 @@ fun PlayerScreen(
                     player = player,
                     colors = colors,
                     track = track,
+                    useWave = useWave,
                     view = view,
                     onView = { setView(it) },
                     positionMs = position,
@@ -360,21 +367,38 @@ fun PlayerScreen(
                 TrackTitle(s)
                 Spacer(Modifier.height(6.dp))
 
-                val dur = s.durationMs.coerceAtLeast(1L)
-                WaveSeekBar(
-                    trackKey = s.currentId,
-                    fraction = position.toFloat() / dur,
-                    durationMs = s.durationMs,
-                    accent = colors.accent,
-                    onSeek = { f ->
-                        val ms = (f * dur).toLong()
-                        player.seek(ms)
-                        position = ms
-                    },
-                )
-                Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
-                    Text(fmtDuration(position), style = T.tiny, color = ink.text.copy(alpha = 0.7f), modifier = Modifier.weight(1f))
-                    Text("−" + fmtDuration((s.durationMs - position).coerceAtLeast(0L)), style = T.tiny, color = ink.text.copy(alpha = 0.7f))
+                val totalMs = s.durationMs.takeIf { it > 0L } ?: (track?.durationMs ?: 0L)
+                if (useWave) {
+                    val dur = totalMs.coerceAtLeast(1L)
+                    var preview by remember(s.currentId) { mutableStateOf<Float?>(null) }
+                    val shownPos = preview?.let { (it * dur).toLong() } ?: position
+                    WaveSeekBar(
+                        trackKey = s.currentId,
+                        fraction = position.toFloat() / dur,
+                        durationMs = totalMs,
+                        accent = colors.accent,
+                        onSeek = { f ->
+                            val ms = (f * dur).toLong()
+                            player.seek(ms)
+                            position = ms
+                        },
+                        onPreviewFraction = { preview = it },
+                    )
+                    Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                        Text(fmtDuration(shownPos), style = T.tiny, color = ink.text.copy(alpha = 0.7f), modifier = Modifier.weight(1f))
+                        Text("−" + fmtDuration((totalMs - shownPos).coerceAtLeast(0L)), style = T.tiny, color = ink.text.copy(alpha = 0.7f))
+                    }
+                } else {
+                    LineSeekBar(
+                        positionMs = position,
+                        durationMs = totalMs,
+                        color = colors.accent,
+                        badge = qualityText(track),
+                        onSeek = { ms ->
+                            player.seek(ms)
+                            position = ms
+                        },
+                    )
                 }
                 Spacer(Modifier.height(14.dp))
 
@@ -1007,6 +1031,7 @@ private fun PortadaPlayer(
     player: PlayerConnection,
     colors: PlayerColors,
     track: TrackEntity?,
+    useWave: Boolean,
     view: String,
     onView: (String) -> Unit,
     positionMs: Long,
@@ -1155,13 +1180,30 @@ private fun PortadaPlayer(
                     onOpen = { onView(if (view == "LYRICS") "COVER" else "LYRICS") },
                 )
                 Spacer(Modifier.height(10.dp))
-                LineSeekBar(
-                    positionMs = positionMs,
-                    durationMs = s.durationMs,
-                    color = tint,
-                    badge = qualityText(track),
-                    onSeek = onSeek,
-                )
+                val totalMs = s.durationMs.takeIf { it > 0L } ?: (track?.durationMs ?: 0L)
+                if (useWave) {
+                    val dur = totalMs.coerceAtLeast(1L)
+                    var preview by remember(s.currentId) { mutableStateOf<Float?>(null) }
+                    val shownPos = preview?.let { (it * dur).toLong() } ?: positionMs
+                    WaveSeekBar(
+                        trackKey = s.currentId,
+                        fraction = positionMs.toFloat() / dur,
+                        durationMs = totalMs,
+                        accent = colors.accent,
+                        barHeight = 46.dp,
+                        onSeek = { f -> onSeek((f * dur).toLong()) },
+                        onPreviewFraction = { preview = it },
+                    )
+                    SeekTimesRow(at = shownPos, dur = dur, badge = qualityText(track))
+                } else {
+                    LineSeekBar(
+                        positionMs = positionMs,
+                        durationMs = totalMs,
+                        color = tint,
+                        badge = qualityText(track),
+                        onSeek = onSeek,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 PortadaControls(s, player, colors.accent)
                 Spacer(Modifier.weight(1f))
@@ -1357,6 +1399,16 @@ private fun LineSeekBar(
             },
     )
     val at = (shown * dur).toLong()
+    SeekTimesRow(at = at, dur = dur, badge = badge)
+}
+
+@Composable
+private fun SeekTimesRow(
+    at: Long,
+    dur: Long,
+    badge: String,
+) {
+    val ink = LocalPlayerInk.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(fmtDuration(at), style = T.small.copy(fontSize = 12.5.sp), color = ink.text.copy(alpha = 0.65f))
         Row(
