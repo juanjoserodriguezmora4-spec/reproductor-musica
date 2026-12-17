@@ -73,8 +73,8 @@ app/src/main/java/com/bismopower/app/
   library/                 Escaneo de MediaStore → Room (filtrado por carpetas), permiso de audio, carátulas
   player/PlaybackService   MediaSessionService con ExoPlayer
   player/PlayerConnection  MediaController + StateFlow<PlayerUiState> para la UI
-  ui/theme/Theme.kt        Colores, tipografía Inter, LocalSolid
-  ui/common/Glass.kt       Modifier.glass(), glassSegment(), GlassBackground, Thumb, gradientFor
+  ui/theme/Theme.kt        Estilos visuales (Bruma, Liquid Glass, Minimalista, OLED Puro), 15 paletas, tipografía Inter
+  ui/common/Glass.kt       FloatingGlass (shader AGSL de refracción curva), Modifier.glass(), glassSegment(), GlassBackground
   ui/common/Bars.kt        Barra inferior flotante y mini reproductor
   ui/common/Icons.kt       Íconos de línea (los mismos de Bruma + extras de música)
   ui/BismoRoot.kt          Pestañas, capa de Haze, hoja del reproductor
@@ -606,6 +606,23 @@ Reglas:
   de audio, e implementa `onPlaybackResumption` + `MediaButtonReceiver` para reanudar desde
   audífonos Bluetooth o controles del sistema. `PlayerWidget` y `WidgetSync` conservan la última
   canción y carátula incluso tras cerrar el servicio o reiniciar el teléfono
+
+**Estilos visuales y paletas de color (Ajustes → Apariencia)**
+- `VisualStyle` (`AppSettings.visualStyle`, `LocalVisualStyle` en `Theme.kt`): cuatro estilos con
+  miniaturas en cuadrícula 2×2 en Ajustes:
+  - `BRUMA` (por defecto): vidrio esmerilado suave y manchas difuminadas clásicas
+  - `LIQUID` (*Liquid Glass*): en Android 13+ aplica un shader AGSL real en GPU (`LiquidAgsl` en
+    `Glass.kt`) sobre una capa trasera dedicada (`FloatingGlass`) en las barras flotantes (barra
+    inferior, mini reproductor, barra de selección) para curvar y refractar como lente convexa lo
+    que pasa por debajo sin deformar textos ni íconos, con borde especular diagonal Fresnel y onda
+    aurora central
+  - `MINIMAL` (*Minimalista*): sin manchas ni desenfoques (`LocalSolid = true`), fondo mate Papel
+    (`#F6F6F3`) en claro y Carbón (`#0E1014`) en oscuro con tarjetas planas y bordes finos de 1 dp
+  - `OLED` (*OLED Puro*): fuerza negro absoluto `#000000` sin manchas, paneles obsidiana `#070709`
+    y bordes finos de 1 dp
+- 15 paletas fijas en `COLOR_THEMES` (+ `DINAMICO` Material You en cuadrícula de 4 columnas):
+  *Bruma, Océano, Atardecer, Bosque, Uva, Cereza, Oro Hi-Fi, Sakura, Ártico, Zafiro, Lavanda,
+  Cobre, Lima, Grafito y Monocromo*
 
 **Onda real en la barra de progreso**
 - `WaveformStore` + `WaveformExtractor` decodifican el audio real (recorrido continuo con submuestreo

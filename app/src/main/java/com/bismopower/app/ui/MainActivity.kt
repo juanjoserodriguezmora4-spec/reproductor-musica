@@ -32,7 +32,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by container.settings.flow.collectAsStateWithLifecycle(initialValue = null as AppSettings?)
             val s = settings
-            BismoTheme(s?.theme ?: "SYSTEM", s?.colorTheme ?: "BRUMA", s?.reduceTransparency ?: false) {
+            BismoTheme(
+                theme = s?.theme ?: "SYSTEM",
+                colorTheme = s?.colorTheme ?: "BRUMA",
+                reduceTransparency = s?.reduceTransparency ?: false,
+                visualStyle = s?.visualStyle ?: "BRUMA",
+            ) {
                 if (s == null) {
                     Box(Modifier.fillMaxSize().background(LocalBismo.current.bg))
                 } else {

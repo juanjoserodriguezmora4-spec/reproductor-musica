@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,10 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +71,7 @@ import com.bismopower.app.ui.theme.COLOR_THEMES
 import com.bismopower.app.ui.theme.DYNAMIC_THEME
 import com.bismopower.app.ui.theme.LocalBismo
 import com.bismopower.app.ui.theme.T
+import com.bismopower.app.ui.theme.VisualStyle
 import kotlinx.coroutines.launch
 
 private val THEMES = listOf("SYSTEM", "LIGHT", "DARK")
@@ -118,6 +123,7 @@ fun SettingsScreen(
 
         item { GroupTitle("APARIENCIA") }
         item {
+            val activeStyle = VisualStyle.of(s.visualStyle)
             Group {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -131,9 +137,28 @@ fun SettingsScreen(
                         THEMES.indexOf(s.theme).coerceAtLeast(0),
                         { scope.launch { app.settings.set(SettingsRepository.THEME, THEMES[it]) } },
                     )
+                    if (activeStyle == VisualStyle.OLED) {
+                        Spacer(Modifier.size(6.dp))
+                        Text("OLED Puro usa siempre fondo negro absoluto (#000000).", style = T.tiny, color = c.muted)
+                    }
                 }
                 Divider()
-                Column(Modifier.padding(top = 12.dp, bottom = 10.dp)) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(BI.Wave, null, tint = c.muted, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Estilo visual", style = T.body, color = c.text)
+                            Text(activeStyle.summary, style = T.tiny, color = c.muted)
+                        }
+                    }
+                    Spacer(Modifier.size(12.dp))
+                    VisualStylePicker(activeStyle) { picked ->
+                        scope.launch { app.settings.set(SettingsRepository.VISUAL_STYLE, picked.id) }
+                    }
+                }
+                Divider()
+                Column(Modifier.padding(top = 12.dp, bottom = 12.dp)) {
                     Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(BI.Sliders, null, tint = c.muted, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(12.dp))
@@ -142,13 +167,15 @@ fun SettingsScreen(
                     Spacer(Modifier.size(10.dp))
                     ColorThemePicker(s.colorTheme) { id -> scope.launch { app.settings.set(SettingsRepository.COLOR_THEME, id) } }
                 }
-                Divider()
-                ToggleRow(
-                    BI.Wave,
-                    "Reducir transparencia",
-                    "Paneles opacos y sin desenfoque. Se lee mejor y ahorra batería.",
-                    checked = s.reduceTransparency,
-                ) { scope.launch { app.settings.set(SettingsRepository.REDUCE_TRANSPARENCY, it) } }
+                if (activeStyle == VisualStyle.BRUMA || activeStyle == VisualStyle.LIQUID) {
+                    Divider()
+                    ToggleRow(
+                        BI.Wave,
+                        "Reducir transparencia",
+                        "Paneles opacos y sin desenfoque. Se lee mejor y ahorra batería.",
+                        checked = s.reduceTransparency,
+                    ) { scope.launch { app.settings.set(SettingsRepository.REDUCE_TRANSPARENCY, it) } }
+                }
             }
         }
 
@@ -430,7 +457,168 @@ private fun ToggleRow(
     }
 }
 
-/** Muestras de color: el círculo de fuera son las manchas del fondo y el punto del centro es el acento. */
+/** Cuadrícula 2×2 para elegir entre Bruma, Liquid Glass, Minimalista y OLED Puro con miniatura en vivo. */
+@Composable
+private fun VisualStylePicker(
+    current: VisualStyle,
+    onPick: (VisualStyle) -> Unit,
+) {
+    val c = LocalBismo.current
+    val rows = remember { VisualStyle.entries.chunked(2) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        rows.forEach { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { style ->
+                    val on = style == current
+                    val cardShape = RoundedCornerShape(14.dp)
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(cardShape)
+                            .clickable { onPick(style) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(58.dp)
+                                .clip(cardShape)
+                                .border(
+                                    width = if (on) 1.8.dp else 1.dp,
+                                    color = if (on) c.accent else c.border,
+                                    shape = cardShape,
+                                ),
+                        ) {
+                            StylePreviewCanvas(style = style, accent = c.accent, dark = c.dark)
+                            if (on) {
+                                Box(
+                                    Modifier
+                                        .padding(7.dp)
+                                        .size(19.dp)
+                                        .clip(CircleShape)
+                                        .background(c.accent),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(BI.Check, null, tint = c.onAccent, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            style.label,
+                            style = if (on) T.small.copy(fontWeight = FontWeight.SemiBold) else T.small,
+                            color = if (on) c.accent else c.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StylePreviewCanvas(
+    style: VisualStyle,
+    accent: Color,
+    dark: Boolean,
+) {
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        when (style) {
+            VisualStyle.BRUMA -> {
+                drawRect(if (dark) Color(0xFF0A0C14) else Color(0xFFE9EEF8))
+                drawCircle(
+                    brush = Brush.radialGradient(listOf(accent.copy(alpha = if (dark) 0.48f else 0.55f), Color.Transparent), Offset(w * 0.28f, h * 0.35f), w * 0.55f),
+                    radius = w * 0.55f,
+                    center = Offset(w * 0.28f, h * 0.35f),
+                )
+                val padX = w * 0.16f
+                val padY = h * 0.26f
+                drawRoundRect(
+                    color = if (dark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.72f),
+                    topLeft = Offset(padX, padY),
+                    size = androidx.compose.ui.geometry.Size(w - padX * 2, h - padY * 2),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(18f, 18f),
+                )
+            }
+            VisualStyle.LIQUID -> {
+                drawRect(if (dark) Color(0xFF070A14) else Color(0xFFE2ECFA))
+                drawCircle(
+                    brush = Brush.radialGradient(listOf(accent.copy(alpha = 0.65f), Color.Transparent), Offset(w * 0.65f, h * 0.5f), w * 0.5f),
+                    radius = w * 0.5f,
+                    center = Offset(w * 0.65f, h * 0.5f),
+                )
+                // Gota/lente convexa de cristal líquido con filo especular Fresnel.
+                val center = Offset(w * 0.54f, h * 0.12f)
+                val r = h * 0.72f
+                drawCircle(
+                    brush =
+                        Brush.linearGradient(
+                            colors = listOf(Color.White.copy(alpha = if (dark) 0.34f else 0.85f), Color.White.copy(alpha = 0.05f), accent.copy(alpha = 0.28f)),
+                            start = Offset(center.x - r, center.y),
+                            end = Offset(center.x + r, center.y + r),
+                        ),
+                    radius = r,
+                    center = center,
+                )
+                drawCircle(
+                    brush =
+                        Brush.linearGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0.12f), accent.copy(alpha = 0.65f)),
+                            start = Offset(center.x - r, center.y),
+                            end = Offset(center.x + r, center.y + r),
+                        ),
+                    radius = r,
+                    center = center,
+                    style = Stroke(width = 3f),
+                )
+            }
+            VisualStyle.MINIMAL -> {
+                drawRect(if (dark) Color(0xFF101217) else Color(0xFFF6F6F3))
+                val padX = w * 0.16f
+                val padY = h * 0.26f
+                val boxSize = androidx.compose.ui.geometry.Size(w - padX * 2, h - padY * 2)
+                drawRoundRect(
+                    color = if (dark) Color(0xFF1A1D25) else Color.White,
+                    topLeft = Offset(padX, padY),
+                    size = boxSize,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(14f, 14f),
+                )
+                drawRoundRect(
+                    color = if (dark) Color(0xFF2E3340) else Color(0xFFD9DDE6),
+                    topLeft = Offset(padX, padY),
+                    size = boxSize,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(14f, 14f),
+                    style = Stroke(width = 2f),
+                )
+            }
+            VisualStyle.OLED -> {
+                drawRect(Color.Black)
+                val padX = w * 0.16f
+                val padY = h * 0.26f
+                val boxSize = androidx.compose.ui.geometry.Size(w - padX * 2, h - padY * 2)
+                drawRoundRect(
+                    color = Color(0xFF070709),
+                    topLeft = Offset(padX, padY),
+                    size = boxSize,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(14f, 14f),
+                )
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.45f),
+                    topLeft = Offset(padX, padY),
+                    size = boxSize,
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(14f, 14f),
+                    style = Stroke(width = 2f),
+                )
+            }
+        }
+    }
+}
+
+/** Cuadrícula completa de 4 columnas con las 15 paletas fijas + Dinámico (Material You). */
 @Composable
 private fun ColorThemePicker(
     current: String,
@@ -446,47 +634,97 @@ private fun ColorThemePicker(
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val d = if (c.dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-                add(Triple(DYNAMIC_THEME, "Fondo de pantalla", Triple(d.primaryContainer, d.tertiaryContainer, d.primary)))
+                add(Triple(DYNAMIC_THEME, "Dinámico", Triple(d.primaryContainer, d.tertiaryContainer, d.primary)))
             }
         }
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    val rows = options.chunked(4)
+    Column(
+        Modifier.padding(horizontal = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(options, key = { it.first }) { (id, name, colors) ->
-            val on = id == current
-            Column(
-                Modifier
-                    .width(64.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { onPick(id) }
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .border(2.5.dp, if (on) colors.third else Color.Transparent, CircleShape)
-                        .padding(5.dp)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(colors.first, colors.second))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
+        rows.forEach { rowItems ->
+            Row(Modifier.fillMaxWidth()) {
+                rowItems.forEach { (id, name, colors) ->
+                    val on = id == current
+                    Column(
                         Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(colors.third),
-                    )
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onPick(id) }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(44.dp)
+                                .border(2.2.dp, if (on) colors.third else Color.Transparent, CircleShape)
+                                .padding(4.dp)
+                                .clip(CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when (id) {
+                                "MONOCROMO" ->
+                                    Canvas(Modifier.fillMaxSize()) {
+                                        drawArc(Color.White, 90f, 180f, useCenter = true)
+                                        drawArc(Color(0xFF14161C), 270f, 180f, useCenter = true)
+                                    }
+                                DYNAMIC_THEME ->
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.sweepGradient(
+                                                    listOf(
+                                                        Color(0xFF60A5FA),
+                                                        Color(0xFFC084FC),
+                                                        Color(0xFFF472B6),
+                                                        Color(0xFFFBBF24),
+                                                        Color(0xFF34D399),
+                                                        Color(0xFF60A5FA),
+                                                    ),
+                                                ),
+                                            ),
+                                    )
+                                else ->
+                                    Box(
+                                        Modifier
+                                            .fillMaxSize()
+                                            .background(Brush.linearGradient(listOf(colors.first, colors.second))),
+                                    )
+                            }
+                            if (on) {
+                                Box(
+                                    Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.third),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val checkTint = if (id == "MONOCROMO" && c.dark) Color(0xFF0A0B0E) else c.onAccent
+                                    Icon(BI.Check, null, tint = checkTint, modifier = Modifier.size(12.dp))
+                                }
+                            } else if (id != "MONOCROMO") {
+                                Box(
+                                    Modifier
+                                        .size(15.dp)
+                                        .clip(CircleShape)
+                                        .background(colors.third),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            name,
+                            style = if (on) T.tiny.copy(fontWeight = FontWeight.SemiBold) else T.tiny,
+                            color = if (on) c.text else c.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    name,
-                    style = T.tiny,
-                    color = if (on) c.text else c.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                repeat(4 - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
+                }
             }
         }
     }

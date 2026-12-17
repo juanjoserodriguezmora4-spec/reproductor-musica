@@ -20,6 +20,8 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "se
 data class AppSettings(
     val theme: String = "SYSTEM",
     val colorTheme: String = "BRUMA",
+    /** Estilo visual de la interfaz: BRUMA, LIQUID, MINIMAL u OLED. */
+    val visualStyle: String = "BRUMA",
     val reduceTransparency: Boolean = false,
     val lastScanAt: Long = 0,
     /** true = solo se escanean las carpetas de [musicFolders] (y sus subcarpetas). */
@@ -79,6 +81,7 @@ class SettingsRepository(
 ) {
     companion object Keys {
         val THEME = stringPreferencesKey("theme")
+        val VISUAL_STYLE = stringPreferencesKey("visual_style")
         val REDUCE_TRANSPARENCY = booleanPreferencesKey("reduce_transparency")
         val LAST_SCAN_AT = longPreferencesKey("last_scan_at")
         val COLOR_THEME = stringPreferencesKey("color_theme")
@@ -115,6 +118,7 @@ class SettingsRepository(
             AppSettings(
                 theme = p[THEME] ?: d.theme,
                 colorTheme = p[COLOR_THEME] ?: d.colorTheme,
+                visualStyle = p[VISUAL_STYLE] ?: d.visualStyle,
                 reduceTransparency = p[REDUCE_TRANSPARENCY] ?: d.reduceTransparency,
                 lastScanAt = p[LAST_SCAN_AT] ?: d.lastScanAt,
                 onlyChosenFolders = p[ONLY_CHOSEN_FOLDERS] ?: d.onlyChosenFolders,

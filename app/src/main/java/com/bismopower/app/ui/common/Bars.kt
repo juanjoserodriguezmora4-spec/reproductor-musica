@@ -65,27 +65,34 @@ fun BottomNav(
     onSelect: (Int) -> Unit,
 ) {
     val c = LocalBismo.current
-    Row(
-        Modifier
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .fillMaxWidth()
-            .glass(Corners.bar, strong = true, blur = true)
-            .padding(horizontal = 6.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
+    FloatingGlass(
+        shape = Corners.bar,
+        cornerDp = 26.dp,
+        modifier =
+            Modifier
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .fillMaxWidth(),
     ) {
-        TABS.forEachIndexed { i, t ->
-            val on = current == i
-            val tint by animateColorAsState(if (on) c.accent else c.muted, label = "tab")
-            Column(
-                Modifier
-                    .clip(Corners.button)
-                    .background(if (on) c.accentSoft else Color.Transparent)
-                    .clickable { onSelect(i) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Icon(t.icon, t.label, tint = tint, modifier = Modifier.size(22.dp))
-                Text(t.label, style = T.tiny, color = tint, maxLines = 1)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+        ) {
+            TABS.forEachIndexed { i, t ->
+                val on = current == i
+                val tint by animateColorAsState(if (on) c.accent else c.muted, label = "tab")
+                Column(
+                    Modifier
+                        .clip(Corners.button)
+                        .background(if (on) c.accentSoft else Color.Transparent)
+                        .clickable { onSelect(i) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(t.icon, t.label, tint = tint, modifier = Modifier.size(22.dp))
+                    Text(t.label, style = T.tiny, color = tint, maxLines = 1)
+                }
             }
         }
     }
@@ -127,16 +134,23 @@ fun MiniPlayerBar(
             dragX.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 420f))
         }
 
-    Column(
-        Modifier
-            .padding(horizontal = 14.dp)
-            .fillMaxWidth()
-            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .graphicsLayer {
-                translationX = dragX.value
-                alpha = 1f - (abs(dragX.value) / widthPx).coerceIn(0f, 1f) * 0.7f
-            }.glass(Corners.card, strong = true, blur = true)
-            .pointerInput(Unit) {
+    FloatingGlass(
+        shape = Corners.card,
+        cornerDp = 20.dp,
+        modifier =
+            Modifier
+                .padding(horizontal = 14.dp)
+                .fillMaxWidth()
+                .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .graphicsLayer {
+                    translationX = dragX.value
+                    alpha = 1f - (abs(dragX.value) / widthPx).coerceIn(0f, 1f) * 0.7f
+                },
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
                 var axis = 0
                 var totalY = 0f
                 detectDragGestures(
@@ -206,5 +220,6 @@ fun MiniPlayerBar(
         }
         val fraction = if (state.durationMs > 0) position.toFloat() / state.durationMs else 0f
         ProgressLine(fraction, c.accent, Modifier.padding(top = 6.dp), height = 3.dp)
+        }
     }
 }

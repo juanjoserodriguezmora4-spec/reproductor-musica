@@ -109,13 +109,19 @@ fun SelectionBar(
     onDelete: () -> Unit,
 ) {
     val c = LocalBismo.current
-    Column(
-        Modifier
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .fillMaxWidth()
-            .glass(Corners.bar, strong = true, blur = true)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+    FloatingGlass(
+        shape = Corners.bar,
+        cornerDp = 26.dp,
+        modifier =
+            Modifier
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .fillMaxWidth(),
     ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        ) {
         Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 BI.Close,
@@ -161,6 +167,7 @@ fun SelectionBar(
             BarAction(BI.Disc, "Álbum", onClick = onAlbum)
             BarAction(BI.Download, "Carátula", onClick = onCover)
             BarAction(BI.Trash, "Borrar", tint = c.err, onClick = onDelete)
+        }
         }
     }
 }

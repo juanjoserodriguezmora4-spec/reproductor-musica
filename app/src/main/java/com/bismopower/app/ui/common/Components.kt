@@ -34,7 +34,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bismopower.app.ui.theme.BismoColors
 import com.bismopower.app.ui.theme.LocalBismo
+import com.bismopower.app.ui.theme.LocalSolid
+import com.bismopower.app.ui.theme.LocalVisualStyle
 import com.bismopower.app.ui.theme.T
+import com.bismopower.app.ui.theme.VisualStyle
 import java.util.Locale
 
 @Composable
@@ -45,6 +48,8 @@ fun Segmented(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalBismo.current
+    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID && !LocalSolid.current
+    val pillShape = RoundedCornerShape(10.dp)
     Row(
         modifier
             .fillMaxWidth()
@@ -57,9 +62,22 @@ fun Segmented(
             Box(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (on) c.selected else Color.Transparent)
-                    .clickable { onSelect(i) }
+                    .clip(pillShape)
+                    .background(if (on) c.selected else Color.Transparent, pillShape)
+                    .then(
+                        if (on && liquid) {
+                            Modifier.border(
+                                1.dp,
+                                Brush.linearGradient(
+                                    0f to Color.White.copy(alpha = if (c.dark) 0.55f else 0.95f),
+                                    1f to c.accent.copy(alpha = 0.35f),
+                                ),
+                                pillShape,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ).clickable { onSelect(i) }
                     .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -98,11 +116,33 @@ fun PrimaryButton(
     enabled: Boolean = true,
 ) {
     val c = LocalBismo.current
+    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID && !LocalSolid.current && enabled
     Row(
         modifier
             .clip(Corners.button)
             .background(if (enabled) c.accent else c.track)
-            .clickable(enabled = enabled) { onClick() }
+            .then(
+                if (liquid) {
+                    Modifier
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = 0.28f),
+                                0.45f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.12f),
+                            ),
+                            Corners.button,
+                        ).border(
+                            1.dp,
+                            Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = 0.65f),
+                                1f to Color.White.copy(alpha = 0.15f),
+                            ),
+                            Corners.button,
+                        )
+                } else {
+                    Modifier
+                },
+            ).clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 16.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
