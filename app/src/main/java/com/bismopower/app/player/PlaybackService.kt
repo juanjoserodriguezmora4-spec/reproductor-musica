@@ -165,7 +165,15 @@ class PlaybackService : MediaSessionService() {
                 // Sin fundido con el temporizador "al terminar la canción" ni en bit perfect (el segundo
                 // reproductor sonaría con efectos y Android podría silenciarlo).
                 allowed = { !app.sleepTimer.state.value.endOfTrack && !app.equalizer.state.value.bitPerfect },
+                masterVolume = { app.sleepTimer.gain.value },
             ).also { it.attach() }
+
+        // El temporizador baja el volumen poco a poco en sus últimos 20 s sin chocar con el crossfade.
+        serviceScope.launch {
+            app.sleepTimer.gain.collect { g ->
+                crossfader?.syncVolume() ?: run { player.volume = g }
+            }
+        }
 
         // Mantiene al día el widget de la pantalla de inicio.
         widget = WidgetSync(this, player).also { it.attach() }

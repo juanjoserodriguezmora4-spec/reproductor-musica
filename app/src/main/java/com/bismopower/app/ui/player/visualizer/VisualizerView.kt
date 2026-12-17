@@ -36,11 +36,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.bismopower.app.container
 import com.bismopower.app.ui.common.BI
 import com.bismopower.app.ui.common.Thumb
 import com.bismopower.app.ui.player.LocalPlayerInk
 import com.bismopower.app.ui.theme.T
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
@@ -70,6 +74,7 @@ fun VisualizerView(
     noteA4: Float = 440f,
 ) {
     val analyzer = LocalContext.current.container.audioEffects.analyzer
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val spectrum = remember { Spectrum(analyzer) }
     val playing by rememberUpdatedState(isPlaying)
     val usesBass by rememberUpdatedState(style.bass)
@@ -78,6 +83,18 @@ fun VisualizerView(
     var frame by remember { mutableLongStateOf(0L) }
     var spin by remember { mutableFloatStateOf(0f) }
     var seconds by remember { mutableFloatStateOf(0f) }
+
+    // Solo alimenta el anillo de audio mientras el visualizador está abierto y la pantalla encendida.
+    LaunchedEffect(analyzer, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            analyzer.acquire()
+            try {
+                awaitCancellation()
+            } finally {
+                analyzer.release()
+            }
+        }
+    }
 
     LaunchedEffect(spectrum) {
         var last = 0L
