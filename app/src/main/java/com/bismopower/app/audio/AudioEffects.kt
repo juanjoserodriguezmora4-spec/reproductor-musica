@@ -63,6 +63,9 @@ class AudioEffects {
     /** Lo que la app le manda a Android ahora (frecuencia, bits, camino). Lo pone [BismoAudioSink]. */
     val output = MutableStateFlow<OutputInfo?>(null)
 
+    /** Nombre del códec activo en MediaCodec (solo lectura, reportado por AnalyticsListener). */
+    val decoderName = MutableStateFlow<String?>(null)
+
     /** Cuántos dB está bajando el limitador ahora mismo (0 = no hace nada). */
     @Volatile var limiterReductionDb = 0f
         private set

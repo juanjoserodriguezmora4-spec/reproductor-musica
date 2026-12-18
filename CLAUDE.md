@@ -37,6 +37,7 @@ app/src/main/java/com/bismopower/app/
   audio/EqSettings.kt      Ajustes del ecualizador (inmutables), presets, guardar/leer como texto
   audio/EqProfiles.kt      Perfiles con nombre (EqProfile, los de fábrica) y AutoEq (leer/escribir ParametricEQ.txt)
   ui/sheets/EqSheets.kt    Hojas del ecualizador: perfiles, menú de perfil, nombre, importar AutoEQ, hoja rápida, AbToggle
+  ui/sheets/AudioPipelineSheet.kt  Diagrama vertical "Audio Pipeline" (puntuación 0–100 + 5 nodos de la señal en vivo)
   data/EqRepository.kt     Estado del ecualizador: lo guarda (DataStore "equalizer") y lo aplica
   ui/equalizer/            Pantalla del ecualizador (visor oscuro con curva, faders, perillas)
   ui/settings/FolderPicker Elegir carpetas de música (overlay desde Biblioteca o Ajustes)
@@ -502,8 +503,10 @@ Reglas:
   - Android 14+ con DAC USB y alta precisión: `UsbMixer.prefer` pide `setPreferredMixerAttributes`
     (modo normal, no bit-perfect) a la frecuencia de la canción. En Android 13 o menos el sistema
     decide la frecuencia del DAC; la app abre el AudioTrack a la de la canción, nada más
-  - `AudioEffects.output` (`OutputInfo`) dice qué sale (frecuencia, bits, camino); `OutputMonitor`
-    (`AudioDeviceCallback`) si hay DAC USB. Los muestra `OutputBadge` en la tarjeta "Calidad"
+  - `AudioEffects.output` (`OutputInfo`), `AudioEffects.decoderName` y `RoutedOutput.state` dicen qué
+    sale (códec MediaCodec, frecuencia, bits, búfer, camino); `OutputMonitor` (`AudioDeviceCallback`)
+    informa el hardware activo y si hay DAC USB. Los muestra `AudioPipelineInline` en la tarjeta
+    "Calidad" y el modal `Sheet.AudioPipeline` desde el reproductor
 - Limitador con anticipación (`LookaheadLimiter`): mira 1 ms adelante (= ataque: ningún pico
   pasa), baja la ganancia con un mínimo deslizante (1 ms + 30 ms de espera) suavizado, suelta
   con constante de 60 ms, canales unidos, techo −0,1 dBFS (0,98855). Medido con kotlinc: tonos de

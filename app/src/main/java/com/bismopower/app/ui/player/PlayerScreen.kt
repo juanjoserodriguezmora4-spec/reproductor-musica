@@ -269,7 +269,7 @@ fun PlayerScreen(
                     closeDrag = closeDrag,
                     closeEnd = closeEnd,
                     onQueue = { queueOpen = true },
-                    onOpenEqualizer = onOpenEqualizer,
+                    onOpenPipeline = { sheets.open(Sheet.AudioPipeline(onOpenEqualizer)) },
                     onQuickEqualizer = openEqQuick,
                     viz = vizSlot,
                     lyrics = lyricsSlot,
@@ -398,6 +398,7 @@ fun PlayerScreen(
                             player.seek(ms)
                             position = ms
                         },
+                        onBadgeClick = { sheets.open(Sheet.AudioPipeline(onOpenEqualizer)) },
                     )
                 }
                 Spacer(Modifier.height(14.dp))
@@ -1043,7 +1044,7 @@ private fun PortadaPlayer(
     closeDrag: (Float) -> Unit,
     closeEnd: () -> Unit,
     onQueue: () -> Unit,
-    onOpenEqualizer: () -> Unit,
+    onOpenPipeline: () -> Unit,
     onQuickEqualizer: () -> Unit,
     viz: @Composable (Modifier) -> Unit,
     lyrics: @Composable (Modifier) -> Unit,
@@ -1194,7 +1195,7 @@ private fun PortadaPlayer(
                         onSeek = { f -> onSeek((f * dur).toLong()) },
                         onPreviewFraction = { preview = it },
                     )
-                    SeekTimesRow(at = shownPos, dur = dur, badge = qualityText(track))
+                    SeekTimesRow(at = shownPos, dur = dur, badge = qualityText(track), onBadgeClick = onOpenPipeline)
                 } else {
                     LineSeekBar(
                         positionMs = positionMs,
@@ -1202,6 +1203,7 @@ private fun PortadaPlayer(
                         color = tint,
                         badge = qualityText(track),
                         onSeek = onSeek,
+                        onBadgeClick = onOpenPipeline,
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -1218,7 +1220,7 @@ private fun PortadaPlayer(
                     ToggleIcon(BI.Wave, if (view == "VIZ") "Ver la carátula" else "Ver el visualizador", view == "VIZ", colors.accent) {
                         onView(if (view == "VIZ") "COVER" else "VIZ")
                     }
-                    ToggleIcon(BI.Headphones, "Salida de audio y calidad", false, colors.accent, onOpenEqualizer)
+                    ToggleIcon(BI.Headphones, "Salida de audio y calidad", false, colors.accent, onOpenPipeline)
                     ToggleIcon(BI.Sliders, "Ecualizador", false, colors.accent, onQuickEqualizer)
                     ToggleIcon(BI.Queue, "Abrir la cola", false, colors.accent, onQueue)
                 }
@@ -1237,7 +1239,12 @@ private fun PortadaPlayer(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onOpenPipeline() }
+                                .padding(top = 4.dp, bottom = 2.dp),
                     )
                 }
                 Spacer(Modifier.height(10.dp))
@@ -1364,6 +1371,7 @@ private fun LineSeekBar(
     color: Color,
     badge: String,
     onSeek: (Long) -> Unit,
+    onBadgeClick: (() -> Unit)? = null,
 ) {
     val ink = LocalPlayerInk.current
     val dur = durationMs.coerceAtLeast(1L)
@@ -1399,7 +1407,7 @@ private fun LineSeekBar(
             },
     )
     val at = (shown * dur).toLong()
-    SeekTimesRow(at = at, dur = dur, badge = badge)
+    SeekTimesRow(at = at, dur = dur, badge = badge, onBadgeClick = onBadgeClick)
 }
 
 @Composable
@@ -1407,19 +1415,24 @@ private fun SeekTimesRow(
     at: Long,
     dur: Long,
     badge: String,
+    onBadgeClick: (() -> Unit)? = null,
 ) {
     val ink = LocalPlayerInk.current
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(fmtDuration(at), style = T.small.copy(fontSize = 12.5.sp), color = ink.text.copy(alpha = 0.65f))
-        Row(
-            Modifier.weight(1f),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             if (badge.isNotEmpty()) {
-                Icon(BI.Wave, null, tint = ink.text.copy(alpha = 0.65f), modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(badge, style = T.small.copy(fontSize = 12.5.sp), color = ink.text.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .then(if (onBadgeClick != null) Modifier.clickable { onBadgeClick() } else Modifier)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(BI.Wave, null, tint = ink.text.copy(alpha = 0.65f), modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(badge, style = T.small.copy(fontSize = 12.5.sp), color = ink.text.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         Text("−" + fmtDuration((dur - at).coerceAtLeast(0L)), style = T.small.copy(fontSize = 12.5.sp), color = ink.text.copy(alpha = 0.65f))

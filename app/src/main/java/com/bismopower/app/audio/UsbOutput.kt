@@ -115,6 +115,8 @@ data class RoutedTrack(
     /** `AudioFormat.ENCODING_*`. */
     val encoding: Int,
     val channels: Int,
+    /** Tamaño del búfer del AudioTrack en cuadros (solo lectura; 0 si no disponible). */
+    val bufferFrames: Int = 0,
 )
 
 object RoutedOutput {
@@ -142,7 +144,8 @@ object RoutedOutput {
         device: AudioDeviceInfo? = runCatching { track.routedDevice }.getOrNull(),
     ) {
         runCatching {
-            _state.value = RoutedTrack(device, track.sampleRate, track.audioFormat, track.channelCount)
+            val frames = runCatching { track.bufferSizeInFrames }.getOrDefault(0)
+            _state.value = RoutedTrack(device, track.sampleRate, track.audioFormat, track.channelCount, frames)
         }
     }
 
@@ -198,6 +201,11 @@ class OutputMonitor(
     /** El nombre del DAC USB si la música sale por él ahora; null si sale por otro lado. */
     val usbRoute: StateFlow<String?> = _usbRoute
 
+    private val _activeDevice = MutableStateFlow<AudioDeviceInfo?>(null)
+
+    /** Dispositivo de salida activo (enrutado por AudioTrack o deducido de las salidas conectadas). */
+    val activeDevice: StateFlow<AudioDeviceInfo?> = _activeDevice
+
     init {
         if (am != null) {
             am.registerAudioDeviceCallback(
@@ -221,6 +229,7 @@ class OutputMonitor(
         // La salida que dice Android, si todavía está conectada (si no, el dato es viejo).
         val routed = RoutedOutput.state.value?.device?.takeIf { d -> outs.any { it.id == d.id } }
         val device = routed ?: guess(outs)
+        _activeDevice.value = device
         _routeFromSystem.value = routed != null
         _route.value = device?.let(::describe) ?: "Altavoz del teléfono"
         _usbRoute.value = device?.takeIf { it.isUsb() }?.dacName()

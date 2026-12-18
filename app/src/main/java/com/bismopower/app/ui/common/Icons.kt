@@ -182,5 +182,32 @@ object BI {
     val Headphones by lazy {
         build("headphones", listOf("M4 15v-3a8 8 0 0 1 16 0v3", "M4 15h3v6H5.5A1.5 1.5 0 0 1 4 19.5z", "M20 15h-3v6h1.5a1.5 1.5 0 0 0 1.5-1.5z"))
     }
+    val Chip by lazy {
+        build(
+            "chip",
+            listOf(
+                "M7 7h10v10H7z",
+                "M10 10h4v4h-4z",
+                "M9 3v4",
+                "M15 3v4",
+                "M9 17v4",
+                "M15 17v4",
+                "M3 9h4",
+                "M3 15h4",
+                "M17 9h4",
+                "M17 15h4",
+            ),
+        )
+    }
+    val Speaker by lazy {
+        build(
+            "speaker",
+            listOf(
+                "M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z",
+                circ(12f, 14f, 4f),
+            ),
+            listOf(circ(12f, 7f, 1.1f), circ(12f, 14f, 1.2f)),
+        )
+    }
     val Lyrics by lazy { build("lyrics", listOf("M4 5h16v11H10l-4 3.5V16H4z", "M8 9h8", "M8 12.5h5")) }
 }

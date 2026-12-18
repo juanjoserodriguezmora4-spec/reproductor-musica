@@ -103,6 +103,7 @@ import com.bismopower.app.audio.MIN_Q
 import com.bismopower.app.audio.MODE_GRAPHIC
 import com.bismopower.app.audio.MODE_PARAM
 import com.bismopower.app.ui.sheets.AbToggle
+import com.bismopower.app.ui.sheets.AudioPipelineInline
 import com.bismopower.app.ui.sheets.LocalSheets
 import com.bismopower.app.ui.sheets.Sheet
 import androidx.compose.ui.text.font.FontWeight
@@ -1157,7 +1158,7 @@ private fun QualityCard(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("Calidad", style = T.h2, color = c.text)
-        OutputBadge()
+        AudioPipelineInline()
         SwitchRow(
             icon = BI.Sliders,
             title = "Ecualizador",
@@ -1320,161 +1321,8 @@ private fun DacVolumeRow(
     }
 }
 
-/**
- * Aviso de la salida: el DAC USB (nombre, lo que acepta y "Ver detalles"), el archivo que suena y
- * por dónde sale. Lo marcado con ✓ lo reporta Android (AudioTrack: salida enrutada, frecuencia y
- * formato con que se abrió); lo marcado con ≈ es una estimación (en Android 12 el sistema no dice a
- * qué frecuencia trabaja el DAC por dentro).
- */
-@Composable
-private fun OutputBadge() {
-    val c = LocalBismo.current
-    val app = LocalContext.current.container
-    val sheets = LocalSheets.current
-    val dac by app.outputs.dac.collectAsStateWithLifecycle()
-    val out by app.audioEffects.output.collectAsStateWithLifecycle()
-    val routed by RoutedOutput.state.collectAsStateWithLifecycle()
-    val route by app.outputs.route.collectAsStateWithLifecycle()
-    val fromSystem by app.outputs.routeFromSystem.collectAsStateWithLifecycle()
-    val usbRoute by app.outputs.usbRoute.collectAsStateWithLifecycle()
-    val player by app.player.state.collectAsStateWithLifecycle()
-    val tracks by app.library.tracks.collectAsStateWithLifecycle(initialValue = emptyList())
-    val track = remember(tracks, player.currentId) { tracks.firstOrNull { it.id == player.currentId } }
-    val d = dac
-    val now = out
-    if (d == null && now == null) return
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .clip(Corners.button)
-            .background(c.accent.copy(alpha = if (d != null) 0.14f else 0.07f))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        if (d != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(BI.Headphones, null, tint = c.accent, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "DAC USB: ${d.name}",
-                    style = T.label,
-                    color = c.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "Ver detalles",
-                    style = T.label,
-                    color = c.accent,
-                    modifier =
-                        Modifier
-                            .clip(Corners.button)
-                            .clickable { sheets.open(Sheet.DacDetails) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-            Text(dacCapabilities(d), style = T.tiny, color = c.muted)
-        }
-        if (now != null) {
-            // 1. El archivo (lo que dice la biblioteca).
-            track?.let { t -> fileLine(t, now)?.let { Text("Archivo: $it", style = T.tiny, color = c.text) } }
-            // 2. Lo que Android abrió (✓) o lo que la app le entrega si todavía no lo dice (≈).
-            val r = routed
-            if (r != null && fromSystem) {
-                Text(
-                    "✓ Salida: $route · ${fmtRate(r.sampleRate)} · ${encodingLabel(r.encoding)}",
-                    style = T.tiny,
-                    color = c.text,
-                )
-            } else {
-                Text(
-                    "≈ Salida: $route · la app entrega ${fmtRate(now.sampleRate)} · ${encodingLabel(now.outEncoding)} (Android aún no lo confirma)",
-                    style = T.tiny,
-                    color = c.text,
-                )
-            }
-            // 3. Cómo se procesa por dentro.
-            Text(
-                when {
-                    now.pure -> "Sin efectos (bit perfect encendido)"
-                    now.hiResPath ->
-                        when (now.decodedEncoding) {
-                            C.ENCODING_PCM_16BIT ->
-                                "El archivo llega en 16 bits (así viene, normal en MP3 y AAC) y todo se procesa en float: no se pierde nada"
-                            else -> "Llega en ${encodingLabel(now.decodedEncoding)} y se procesa en float: nada se recorta a 16 bits"
-                        }
-                    else -> "Camino clásico: se procesa en 16 bits"
-                },
-                style = T.tiny,
-                color = c.muted,
-            )
-            // 4. Qué hace Android con la frecuencia antes del DAC (solo si suena por el DAC).
-            if (d != null && usbRoute == d.name) Text(systemRateNote(now, d), style = T.tiny, color = c.muted)
-            Text("✓ lo reporta Android · ≈ estimado", style = T.tiny.copy(fontSize = 10.sp), color = c.muted.copy(alpha = 0.7f))
-        }
-    }
-}
-
-/** "FLAC · 24 bits · 96 kHz" o "MP3 · 320 kbps · 48 kHz" con lo que se sepa del archivo. */
-private fun fileLine(
-    t: com.bismopower.app.data.db.TrackEntity,
-    now: OutputInfo,
-): String? {
-    val parts = ArrayList<String>()
-    if (t.format.isNotBlank()) parts += t.format
-    if (t.bits > 0) parts += "${t.bits} bits" else if (t.bitrate > 0) parts += "${t.bitrate / 1000} kbps"
-    val rate = if (t.sampleRate > 0) t.sampleRate else now.sampleRate
-    if (rate > 0) parts += fmtRate(rate)
-    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-}
-
-/** Lo que el DAC dice aceptar. Lista de frecuencias vacía = Android dice que acepta cualquiera. */
-private fun dacCapabilities(d: UsbDac): String {
-    val rates = if (d.rates.isEmpty()) "Acepta cualquier frecuencia (según Android)" else "Acepta hasta ${fmtRate(d.rates.max())}"
-    val bits = if (d.bits > 0) (if (d.float) " · ${d.bits} bits (float)" else " · ${d.bits} bits") else ""
-    return rates + bits
-}
-
-/** Qué hace Android con la frecuencia antes del DAC: seguro (✓) en Android 14+, estimado (≈) antes. */
-private fun systemRateNote(
-    now: OutputInfo,
-    d: UsbDac,
-): String {
-    val rate = now.sampleRate
-    return when {
-        now.bitPerfect && now.mixerRate != null -> "✓ Bit perfect: el DAC recibe las muestras tal cual a ${fmtRate(now.mixerRate)}"
-        now.mixerRate != null -> "✓ Android abrió el DAC a ${fmtRate(now.mixerRate)}: llega sin convertir"
-        Build.VERSION.SDK_INT >= 34 && (now.hiResPath || now.pure) -> "✓ El DAC no ofrece ${fmtRate(rate)} en este modo: Android la convierte"
-        Build.VERSION.SDK_INT >= 34 -> "Con Alta precisión, la app le pide al DAC la frecuencia de la canción"
-        d.rates.isEmpty() || rate in d.rates -> "≈ Android decide la frecuencia final (la app no puede pedirla antes de Android 14)"
-        else -> "≈ Android probablemente la convierte a ${fmtRate(likelyRate(d.rates, rate))}: el DAC no dice aceptar ${fmtRate(rate)}"
-    }
-}
-
-/** A qué frecuencia es probable que Android lleve [rate] si el DAC no la acepta: 48 kHz si la tiene; si no, la más cercana por debajo. */
-private fun likelyRate(
-    rates: List<Int>,
-    rate: Int,
-): Int =
-    when {
-        48000 in rates -> 48000
-        else -> rates.filter { it <= rate }.maxOrNull() ?: rates.min()
-    }
-
 private fun fmtRate(hz: Int): String =
     if (hz % 1000 == 0) "${hz / 1000} kHz" else String.format(Locale.US, "%.1f kHz", hz / 1000f).replace('.', ',')
-
-private fun encodingLabel(encoding: Int): String =
-    when (encoding) {
-        C.ENCODING_PCM_FLOAT -> "32 bits float"
-        C.ENCODING_PCM_32BIT -> "32 bits"
-        C.ENCODING_PCM_24BIT -> "24 bits"
-        C.ENCODING_PCM_16BIT -> "16 bits"
-        C.ENCODING_PCM_8BIT -> "8 bits"
-        else -> "PCM"
-    }
 
 /** Cuánto sube o baja "Volumen parejo" la canción que suena (null = sin medir todavía). */
 @Composable

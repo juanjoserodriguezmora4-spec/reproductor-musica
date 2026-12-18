@@ -5,12 +5,16 @@ import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -100,6 +104,28 @@ class PlaybackService : MediaSessionService() {
 
         // Cuenta las reproducciones para "Más escuchadas" y "Escuchadas hace poco".
         val app = container
+        player.addAnalyticsListener(
+            object : AnalyticsListener {
+                override fun onAudioDecoderInitialized(
+                    eventTime: AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    app.audioEffects.decoderName.value = decoderName
+                }
+
+                override fun onAudioInputFormatChanged(
+                    eventTime: AnalyticsListener.EventTime,
+                    format: Format,
+                    decoderReuseEvaluation: DecoderReuseEvaluation?,
+                ) {
+                    if (format.sampleMimeType == MimeTypes.AUDIO_RAW) {
+                        app.audioEffects.decoderName.value = "PCM directo (WAV)"
+                    }
+                }
+            },
+        )
         counter = PlayCounter(player) { id -> app.appScope.launch { app.playlists.recordPlay(id) } }.also { it.attach() }
 
         // Fundido entre canciones y prelectura de ondas reales (solo si la barra de onda está activa).

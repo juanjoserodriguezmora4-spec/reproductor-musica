@@ -194,6 +194,11 @@ sealed interface Sheet {
     /** Todo lo que el DAC USB conectado le dice a Android (frecuencias, formatos, bit perfect). */
     data object DacDetails : Sheet
 
+    /** Diagrama vertical en vivo de la ruta de la señal (Audio Pipeline: archivo → decodificador → DSP → salida). */
+    data class AudioPipeline(
+        val onOpenQualitySettings: (() -> Unit)? = null,
+    ) : Sheet
+
     /** Perfiles del ecualizador (lista, nuevo, importar, según la salida). */
     data object EqProfiles : Sheet
 
@@ -323,6 +328,7 @@ fun SheetHost(controller: SheetController) {
                             is Sheet.CoverSearch -> CoverSearchSheet(sheet, controller)
                             Sheet.EqProfiles -> EqProfilesSheet(controller)
                             Sheet.DacDetails -> DacDetailsSheet()
+                            is Sheet.AudioPipeline -> AudioPipelineSheet(sheet, controller)
                             is Sheet.EqProfileMenu -> EqProfileMenuSheet(sheet, controller)
                             is Sheet.EqName -> EqNameSheet(sheet, controller)
                             is Sheet.EqImport -> EqImportSheet(sheet, controller)
@@ -456,6 +462,7 @@ private fun ColumnScope.PlayerMenuSheet(
             app.libraryTarget.value = LibraryTarget.Folder(t.folder)
             controller.close()
         }
+        SheetRow(BI.Headphones, "Calidad de audio (Audio Pipeline)") { controller.open(Sheet.AudioPipeline()) }
         SheetRow(BI.Info, "Información de la canción") { controller.open(Sheet.TrackInfo(t)) }
         HideRow(t, controller)
         val deleter = LocalDeleter.current
