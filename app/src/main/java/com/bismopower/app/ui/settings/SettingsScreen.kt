@@ -545,35 +545,34 @@ private fun StylePreviewCanvas(
                 )
             }
             VisualStyle.LIQUID -> {
-                drawRect(if (dark) Color(0xFF070A14) else Color(0xFFE2ECFA))
+                drawRect(if (dark) Color(0xFF05070E) else Color(0xFFEAF0FA))
                 drawCircle(
-                    brush = Brush.radialGradient(listOf(accent.copy(alpha = 0.65f), Color.Transparent), Offset(w * 0.65f, h * 0.5f), w * 0.5f),
-                    radius = w * 0.5f,
-                    center = Offset(w * 0.65f, h * 0.5f),
+                    brush = Brush.radialGradient(listOf(accent.copy(alpha = 0.60f), Color.Transparent), Offset(w * 0.62f, h * 0.48f), w * 0.52f),
+                    radius = w * 0.52f,
+                    center = Offset(w * 0.62f, h * 0.48f),
                 )
-                // Gota/lente convexa de cristal líquido con filo especular Fresnel.
-                val center = Offset(w * 0.54f, h * 0.12f)
-                val r = h * 0.72f
-                drawCircle(
+                // Cápsula 100 % redondeada transparente con filo plateado de vidrio líquido (sin gota ni burbuja).
+                val padX = w * 0.14f
+                val padY = h * 0.27f
+                val pillSize = androidx.compose.ui.geometry.Size(w - padX * 2, h - padY * 2)
+                val pillRadius = androidx.compose.ui.geometry.CornerRadius(pillSize.height / 2f, pillSize.height / 2f)
+                drawRoundRect(
+                    color = if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.35f),
+                    topLeft = Offset(padX, padY),
+                    size = pillSize,
+                    cornerRadius = pillRadius,
+                )
+                drawRoundRect(
                     brush =
                         Brush.linearGradient(
-                            colors = listOf(Color.White.copy(alpha = if (dark) 0.34f else 0.85f), Color.White.copy(alpha = 0.05f), accent.copy(alpha = 0.28f)),
-                            start = Offset(center.x - r, center.y),
-                            end = Offset(center.x + r, center.y + r),
+                            colors = listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.60f)),
+                            start = Offset(padX, padY),
+                            end = Offset(w - padX, h - padY),
                         ),
-                    radius = r,
-                    center = center,
-                )
-                drawCircle(
-                    brush =
-                        Brush.linearGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.9f), Color.White.copy(alpha = 0.12f), accent.copy(alpha = 0.65f)),
-                            start = Offset(center.x - r, center.y),
-                            end = Offset(center.x + r, center.y + r),
-                        ),
-                    radius = r,
-                    center = center,
-                    style = Stroke(width = 3f),
+                    topLeft = Offset(padX, padY),
+                    size = pillSize,
+                    cornerRadius = pillRadius,
+                    style = Stroke(width = 2.4f),
                 )
             }
             VisualStyle.MINIMAL -> {

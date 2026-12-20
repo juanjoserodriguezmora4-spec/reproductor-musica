@@ -1,5 +1,6 @@
 package com.bismopower.app.ui.common
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,40 +50,37 @@ fun Segmented(
     modifier: Modifier = Modifier,
 ) {
     val c = LocalBismo.current
-    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID && !LocalSolid.current
-    val pillShape = RoundedCornerShape(10.dp)
+    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID
+    val outerShape = if (liquid) CircleShape else Corners.button
+    val pillShape = if (liquid) CircleShape else RoundedCornerShape(10.dp)
     Row(
         modifier
             .fillMaxWidth()
-            .glass(Corners.button, shadow = false)
-            .padding(4.dp),
+            .glass(outerShape, shadow = false)
+            .padding(horizontal = if (liquid) 8.dp else 4.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         options.forEachIndexed { i, label ->
             val on = i == selected
+            val labelColor by animateColorAsState(
+                targetValue =
+                    when {
+                        liquid && on -> c.accent
+                        on -> c.text
+                        else -> c.muted
+                    },
+                label = "segColor",
+            )
             Box(
                 Modifier
                     .weight(1f)
                     .clip(pillShape)
-                    .background(if (on) c.selected else Color.Transparent, pillShape)
-                    .then(
-                        if (on && liquid) {
-                            Modifier.border(
-                                1.dp,
-                                Brush.linearGradient(
-                                    0f to Color.White.copy(alpha = if (c.dark) 0.55f else 0.95f),
-                                    1f to c.accent.copy(alpha = 0.35f),
-                                ),
-                                pillShape,
-                            )
-                        } else {
-                            Modifier
-                        },
-                    ).clickable { onSelect(i) }
+                    .background(if (!liquid && on) c.selected else Color.Transparent, pillShape)
+                    .clickable { onSelect(i) }
                     .padding(vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, style = T.label, color = if (on) c.text else c.muted, maxLines = 1)
+                Text(label, style = T.label, color = labelColor, maxLines = 1)
             }
         }
     }
@@ -96,10 +95,11 @@ fun IconChip(
     description: String? = null,
 ) {
     val c = LocalBismo.current
+    val shape = if (LocalVisualStyle.current == VisualStyle.LIQUID) CircleShape else RoundedCornerShape(12.dp)
     Box(
         Modifier
             .size(size)
-            .glass(RoundedCornerShape(12.dp), strong = true, shadow = false)
+            .glass(shape, strong = true, shadow = false)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {

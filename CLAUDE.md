@@ -614,11 +614,11 @@ Reglas:
 - `VisualStyle` (`AppSettings.visualStyle`, `LocalVisualStyle` en `Theme.kt`): cuatro estilos con
   miniaturas en cuadrícula 2×2 en Ajustes:
   - `BRUMA` (por defecto): vidrio esmerilado suave y manchas difuminadas clásicas
-  - `LIQUID` (*Liquid Glass*): en Android 13+ aplica un shader AGSL real en GPU (`LiquidAgsl` en
-    `Glass.kt`) sobre una capa trasera dedicada (`FloatingGlass`) en las barras flotantes (barra
-    inferior, mini reproductor, barra de selección) para curvar y refractar como lente convexa lo
-    que pasa por debajo sin deformar textos ni íconos, con borde especular diagonal Fresnel y onda
-    aurora central
+  - `LIQUID` (*Liquid Glass*): cápsulas 100 % redondeadas (`CircleShape`) en pestañas superiores,
+    mini reproductor y barra inferior con cristal húmedo muy transparente (`blurRadius = 5,5 dp`,
+    sin recuadros ni burbujas internas: solo ícono/texto activo iluminado en el acento), shader AGSL
+    real en GPU (`LiquidAgsl` en `Glass.kt`) en los biseles curvos y transición horizontal deslizante
+    entre las 4 pestañas principales en `BismoRoot`
   - `MINIMAL` (*Minimalista*): sin manchas ni desenfoques (`LocalSolid = true`), fondo mate Papel
     (`#F6F6F3`) en claro y Carbón (`#0E1014`) en oscuro con tarjetas planas y bordes finos de 1 dp
   - `OLED` (*OLED Puro*): fuerza negro absoluto `#000000` sin manchas, paneles obsidiana `#070709`

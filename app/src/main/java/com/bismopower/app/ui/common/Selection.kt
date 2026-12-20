@@ -34,7 +34,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.bismopower.app.data.db.TrackEntity
 import com.bismopower.app.ui.theme.LocalBismo
+import com.bismopower.app.ui.theme.LocalVisualStyle
 import com.bismopower.app.ui.theme.T
+import com.bismopower.app.ui.theme.VisualStyle
 
 /**
  * Canciones seleccionadas (al mantener presionada una canción).
@@ -109,9 +111,10 @@ fun SelectionBar(
     onDelete: () -> Unit,
 ) {
     val c = LocalBismo.current
+    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID
     FloatingGlass(
-        shape = Corners.bar,
-        cornerDp = 26.dp,
+        shape = if (liquid) RoundedCornerShape(32.dp) else Corners.bar,
+        cornerDp = if (liquid) 32.dp else 26.dp,
         modifier =
             Modifier
                 .padding(horizontal = 14.dp, vertical = 10.dp)

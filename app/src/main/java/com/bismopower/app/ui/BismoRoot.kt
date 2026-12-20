@@ -1,8 +1,9 @@
 package com.bismopower.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,6 +12,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -111,7 +113,20 @@ fun BismoRoot(
         Box(Modifier.fillMaxSize()) {
             // Capa 1 y contenido: lo que las barras de vidrio desenfocan al pasar por encima.
             GlassBackground(Modifier.hazeSource(haze), seed = tab) {
-                Crossfade(tab, animationSpec = tween(180), label = "tab") { t ->
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        val dir = if (targetState >= initialState) 1 else -1
+                        (
+                            slideInHorizontally(tween(250, easing = FastOutSlowInEasing)) { w -> dir * (w / 4) } +
+                                fadeIn(tween(190))
+                        ).togetherWith(
+                            slideOutHorizontally(tween(210, easing = FastOutSlowInEasing)) { w -> -dir * (w / 5) } +
+                                fadeOut(tween(140)),
+                        )
+                    },
+                    label = "tab",
+                ) { t ->
                     holder.SaveableStateProvider(t) {
                         when (t) {
                             0 -> LibraryScreen(onOpenFolders = { foldersOpen = true })

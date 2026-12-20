@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -40,7 +41,9 @@ import androidx.compose.ui.unit.dp
 import com.bismopower.app.player.PlayerConnection
 import com.bismopower.app.player.PlayerUiState
 import com.bismopower.app.ui.theme.LocalBismo
+import com.bismopower.app.ui.theme.LocalVisualStyle
 import com.bismopower.app.ui.theme.T
+import com.bismopower.app.ui.theme.VisualStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -58,16 +61,17 @@ val TABS =
         Tab("Ajustes", BI.Gear),
     )
 
-/** Barra de navegación inferior flotante de vidrio (esquinas de 26 dp). */
+/** Barra de navegación inferior flotante de vidrio (cápsula 100 % redondeada en Liquid Glass). */
 @Composable
 fun BottomNav(
     current: Int,
     onSelect: (Int) -> Unit,
 ) {
     val c = LocalBismo.current
+    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID
     FloatingGlass(
-        shape = Corners.bar,
-        cornerDp = 26.dp,
+        shape = if (liquid) CircleShape else Corners.bar,
+        cornerDp = if (liquid) 36.dp else 26.dp,
         modifier =
             Modifier
                 .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -76,16 +80,17 @@ fun BottomNav(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
+                .padding(horizontal = if (liquid) 10.dp else 6.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceAround,
         ) {
             TABS.forEachIndexed { i, t ->
                 val on = current == i
                 val tint by animateColorAsState(if (on) c.accent else c.muted, label = "tab")
+                val itemShape = if (liquid) CircleShape else Corners.button
                 Column(
                     Modifier
-                        .clip(Corners.button)
-                        .background(if (on) c.accentSoft else Color.Transparent)
+                        .clip(itemShape)
+                        .background(if (!liquid && on) c.accentSoft else Color.Transparent)
                         .clickable { onSelect(i) }
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -134,9 +139,10 @@ fun MiniPlayerBar(
             dragX.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 420f))
         }
 
+    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID
     FloatingGlass(
-        shape = Corners.card,
-        cornerDp = 20.dp,
+        shape = if (liquid) CircleShape else Corners.card,
+        cornerDp = if (liquid) 34.dp else 20.dp,
         modifier =
             Modifier
                 .padding(horizontal = 14.dp)
@@ -184,7 +190,7 @@ fun MiniPlayerBar(
                     onDragCancel = { scope.launch { dragX.animateTo(0f) } },
                 )
             }.clickable { onOpen() }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = if (liquid) 14.dp else 10.dp, vertical = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Thumb(state.artwork, state.artKey, Modifier.size(40.dp), corner = 10.dp, icon = BI.Music)
@@ -219,7 +225,12 @@ fun MiniPlayerBar(
             )
         }
         val fraction = if (state.durationMs > 0) position.toFloat() / state.durationMs else 0f
-        ProgressLine(fraction, c.accent, Modifier.padding(top = 6.dp), height = 3.dp)
+        ProgressLine(
+            fraction,
+            c.accent,
+            Modifier.padding(top = 6.dp, start = if (liquid) 10.dp else 0.dp, end = if (liquid) 10.dp else 0.dp),
+            height = if (liquid) 2.5.dp else 3.dp,
+        )
         }
     }
 }
