@@ -315,18 +315,22 @@ fun Modifier.nowPlaying(
     if (liquid) {
         return this
             .background(
-                Brush.horizontalGradient(
-                    0f to c.accent.copy(alpha = if (c.dark) 0.22f else 0.16f),
-                    0.5f to Color.White.copy(alpha = if (c.dark) 0.08f else 0.45f),
-                    1f to c.accent.copy(alpha = if (c.dark) 0.10f else 0.08f),
+                Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = if (c.dark) 0.16f else 0.42f),
+                    0.35f to c.accent.copy(alpha = if (c.dark) 0.14f else 0.12f),
+                    1f to c.accent.copy(alpha = if (c.dark) 0.08f else 0.06f),
                 ),
                 shape,
             ).border(
-                1.15.dp,
+                2.dp,
+                liquidInnerDepthRim(c.dark),
+                shape,
+            ).border(
+                1.25.dp,
                 Brush.linearGradient(
-                    0f to Color.White.copy(alpha = if (c.dark) 0.65f else 0.95f),
-                    0.45f to c.accent.copy(alpha = 0.55f),
-                    1f to Color.White.copy(alpha = if (c.dark) 0.35f else 0.80f),
+                    0f to Color.White.copy(alpha = if (c.dark) 0.80f else 0.98f),
+                    0.45f to c.accent.copy(alpha = 0.65f),
+                    1f to Color.White.copy(alpha = if (c.dark) 0.55f else 0.90f),
                 ),
                 shape,
             )

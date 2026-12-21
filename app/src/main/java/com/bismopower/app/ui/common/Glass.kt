@@ -90,15 +90,15 @@ fun FloatingGlass(
     }
     val c = LocalBismo.current
     val dark = c.dark
-    val contour = if (dark) Color.Black.copy(alpha = 0.50f) else Color(0xFF121826).copy(alpha = 0.11f)
+    val contour = if (dark) Color.Black.copy(alpha = 0.65f) else Color(0xFF0F172A).copy(alpha = 0.22f)
     Box(
         modifier
             .shadow(
-                if (dark) 10.dp else 12.dp,
+                if (dark) 12.dp else 14.dp,
                 shape,
-                ambientColor = if (dark) Color.Black else SHADOW,
-                spotColor = if (dark) Color.Black else SHADOW,
-            ).outerLine(shape, contour, if (dark) 1.dp else 0.6.dp),
+                ambientColor = if (dark) Color.Black else Color(0x450F172A),
+                spotColor = if (dark) Color.Black else Color(0x450F172A),
+            ).outerLine(shape, contour, if (dark) 1.dp else 0.8.dp),
     ) {
         LiquidRefractiveBackdrop(shape = shape, cornerDp = cornerDp, haze = haze)
         content()
@@ -125,8 +125,8 @@ private fun BoxScope.LiquidRefractiveBackdrop(
             animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
             label = "liquidPhase",
         )
-    // Cristal húmedo muy transparente (oscuro y claro): deja ver y curvar las letras y portadas de atrás.
-    val fill = if (dark) Color(0x08FFFFFF) else Color(0x1EFFFFFF)
+    // Cristal casi puro (sin velo lechoso ni fondo opaco): deja pasar colores, portadas y letras reales.
+    val fill = if (dark) Color(0x05FFFFFF) else Color(0x0AFFFFFF)
 
     Box(
         Modifier
@@ -151,20 +151,21 @@ private fun BoxScope.LiquidRefractiveBackdrop(
             ).hazeEffect(
                 haze,
                 HazeStyle(
-                    backgroundColor = c.bg,
+                    backgroundColor = Color.Transparent,
                     tints = listOf(HazeTint(fill)),
-                    blurRadius = 3.5.dp,
+                    blurRadius = 2.5.dp,
                     noiseFactor = 0f,
                 ),
             ),
     )
-    // Labio fino de cristal y filo especular alrededor de la cápsula (centro 100 % limpio).
+    // Grosor 3D de vidrio líquido: sombra interna de refracción + labio tubular brillante + filo especular.
     Box(
         Modifier
             .matchParentSize()
             .clip(shape)
             .background(liquidMeniscusBrush(dark), shape)
-            .border(1.15.dp, liquidFresnelRim(dark, c.accent), shape),
+            .border(2.2.dp, liquidInnerDepthRim(dark), shape)
+            .border(1.25.dp, liquidFresnelRim(dark, c.accent), shape),
     )
 }
 
@@ -227,7 +228,8 @@ fun Modifier.glass(
                     ).clip(shape)
             return base
                 .background(liquidCardBrush(c.dark, strong, c.accent), shape)
-                .border(1.1.dp, liquidFresnelRim(c.dark, c.accent), shape)
+                .border(2.dp, liquidInnerDepthRim(c.dark), shape)
+                .border(1.2.dp, liquidFresnelRim(c.dark, c.accent), shape)
         }
         VisualStyle.BRUMA -> {
             if (blur) return floatingGlass(shape, shadow, solid, haze)
@@ -256,26 +258,26 @@ private fun Modifier.floatingLiquidGlass(
 ): Modifier {
     val c = LocalBismo.current
     val dark = c.dark
-    val fill = if (dark) Color(0x08FFFFFF) else Color(0x28FFFFFF)
-    val contour = if (dark) Color.Black.copy(alpha = 0.45f) else Color(0xFF121826).copy(alpha = 0.10f)
+    val fill = if (dark) Color(0x06FFFFFF) else Color(0x0CFFFFFF)
+    val contour = if (dark) Color.Black.copy(alpha = 0.60f) else Color(0xFF0F172A).copy(alpha = 0.20f)
     val base =
         this
             .then(
                 if (shadow) {
-                    Modifier.shadow(if (dark) 10.dp else 12.dp, shape, ambientColor = if (dark) Color.Black else SHADOW, spotColor = if (dark) Color.Black else SHADOW)
+                    Modifier.shadow(if (dark) 10.dp else 12.dp, shape, ambientColor = if (dark) Color.Black else Color(0x400F172A), spotColor = if (dark) Color.Black else Color(0x400F172A))
                 } else {
                     Modifier
                 },
-            ).outerLine(shape, contour, if (dark) 1.dp else 0.6.dp)
+            ).outerLine(shape, contour, if (dark) 1.dp else 0.8.dp)
             .clip(shape)
     val filled =
         if (!solid && haze != null) {
             base.hazeEffect(
                 haze,
                 HazeStyle(
-                    backgroundColor = c.bg,
+                    backgroundColor = Color.Transparent,
                     tints = listOf(HazeTint(fill)),
-                    blurRadius = 3.5.dp,
+                    blurRadius = 2.5.dp,
                     noiseFactor = 0f,
                 ),
             )
@@ -284,7 +286,8 @@ private fun Modifier.floatingLiquidGlass(
         }
     return filled
         .background(liquidMeniscusBrush(dark), shape)
-        .border(1.15.dp, liquidFresnelRim(dark, c.accent), shape)
+        .border(2.2.dp, liquidInnerDepthRim(dark), shape)
+        .border(1.25.dp, liquidFresnelRim(dark, c.accent), shape)
 }
 
 /**
@@ -350,45 +353,68 @@ private fun Modifier.floatingGlass(
     return filled.background(sheen, shape).border(1.dp, rim, shape)
 }
 
-/** Relleno muy transparente para tarjetas y cápsulas Liquid Glass (sin opacar el fondo). */
+/** Relleno cristalino muy transparente para tarjetas y cápsulas Liquid Glass (oscuro y claro). */
 internal fun liquidCardBrush(
     dark: Boolean,
     strong: Boolean,
     accent: Color,
 ): Brush =
     if (dark) {
-        val top = if (strong) 0.08f else 0.055f
-        val mid = if (strong) 0.025f else 0.015f
-        Brush.linearGradient(
+        val top = if (strong) 0.12f else 0.08f
+        val mid = if (strong) 0.02f else 0.01f
+        Brush.verticalGradient(
             0f to Color.White.copy(alpha = top),
-            0.50f to Color.White.copy(alpha = mid),
-            1f to accent.copy(alpha = if (strong) 0.06f else 0.04f),
+            0.22f to Color.White.copy(alpha = mid),
+            0.82f to Color.Black.copy(alpha = 0.08f),
+            1f to Color.White.copy(alpha = 0.07f),
         )
     } else {
-        val top = if (strong) 0.42f else 0.32f
-        val mid = if (strong) 0.22f else 0.16f
-        Brush.linearGradient(
+        // En tema claro: centro casi transparente (10-14 %) para que no se vea blanco opaco, con brillo tubular arriba/abajo.
+        val top = if (strong) 0.34f else 0.24f
+        val mid = if (strong) 0.10f else 0.07f
+        Brush.verticalGradient(
             0f to Color.White.copy(alpha = top),
-            0.55f to Color.White.copy(alpha = mid),
-            1f to accent.copy(alpha = 0.07f),
+            0.22f to Color.White.copy(alpha = mid),
+            0.80f to Color(0xFF0F172A).copy(alpha = 0.04f),
+            1f to Color.White.copy(alpha = 0.22f),
         )
     }
 
-/** Reflejo sutil solo en el labio superior e inferior de la cápsula; centro totalmente transparente. */
+/** Reflejo tubular 3D en el labio superior e inferior de la cápsula; centro 100 % limpio y transparente. */
 internal fun liquidMeniscusBrush(dark: Boolean): Brush =
     if (dark) {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.11f),
-            0.18f to Color.Transparent,
-            0.84f to Color.Transparent,
-            1f to Color.White.copy(alpha = 0.05f),
+            0f to Color.White.copy(alpha = 0.24f),
+            0.14f to Color.White.copy(alpha = 0.04f),
+            0.26f to Color.Transparent,
+            0.78f to Color.Transparent,
+            0.92f to Color.Black.copy(alpha = 0.14f),
+            1f to Color.White.copy(alpha = 0.16f),
         )
     } else {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.38f),
-            0.20f to Color.Transparent,
-            0.82f to Color.Transparent,
-            1f to Color.White.copy(alpha = 0.20f),
+            0f to Color.White.copy(alpha = 0.62f),
+            0.13f to Color.White.copy(alpha = 0.12f),
+            0.25f to Color.Transparent,
+            0.78f to Color.Transparent,
+            0.91f to Color(0xFF0F172A).copy(alpha = 0.10f),
+            1f to Color.White.copy(alpha = 0.42f),
+        )
+    }
+
+/** Anillo interno de profundidad que da volumen 3D al vidrio (clave en tema claro para que el cristal destaque). */
+internal fun liquidInnerDepthRim(dark: Boolean): Brush =
+    if (dark) {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.20f),
+            0.5f to Color.Black.copy(alpha = 0.22f),
+            1f to Color.Black.copy(alpha = 0.42f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.45f),
+            0.5f to Color(0xFF0F172A).copy(alpha = 0.14f),
+            1f to Color(0xFF0F172A).copy(alpha = 0.24f),
         )
     }
 
@@ -399,15 +425,16 @@ internal fun liquidActivePillBrush(
 ): Brush =
     if (dark) {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.24f),
+            0f to Color.White.copy(alpha = 0.28f),
             0.45f to Color.White.copy(alpha = 0.10f),
-            1f to accent.copy(alpha = 0.14f),
+            1f to accent.copy(alpha = 0.16f),
         )
     } else {
+        // En tema claro: lente ahumada translúcida con reflejo superior (como el mockup Liquid Glass) para alto contraste.
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.88f),
-            0.55f to Color.White.copy(alpha = 0.56f),
-            1f to accent.copy(alpha = 0.12f),
+            0f to Color(0xFF0F172A).copy(alpha = 0.10f),
+            0.45f to Color(0xFF0F172A).copy(alpha = 0.16f),
+            1f to Color(0xFF0F172A).copy(alpha = 0.12f),
         )
     }
 
@@ -418,17 +445,17 @@ internal fun liquidFresnelRim(
 ): Brush =
     if (dark) {
         Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.56f),
-            0.35f to Color.White.copy(alpha = 0.20f),
-            0.70f to Color.White.copy(alpha = 0.16f),
-            1f to Color.White.copy(alpha = 0.38f),
+            0f to Color.White.copy(alpha = 0.82f),
+            0.32f to Color.White.copy(alpha = 0.24f),
+            0.68f to Color.White.copy(alpha = 0.18f),
+            1f to Color.White.copy(alpha = 0.65f),
         )
     } else {
         Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.95f),
-            0.40f to Color.White.copy(alpha = 0.55f),
-            0.75f to accent.copy(alpha = 0.22f),
-            1f to Color.White.copy(alpha = 0.85f),
+            0f to Color.White,
+            0.35f to Color.White.copy(alpha = 0.72f),
+            0.70f to Color(0xFF0F172A).copy(alpha = 0.18f),
+            1f to Color.White.copy(alpha = 0.95f),
         )
     }
 
@@ -687,43 +714,43 @@ private object LiquidAgsl {
 
         half4 main(float2 fragCoord) {
             float2 halfSize = resolution * 0.5;
-            float r = min(corner, min(halfSize.x, halfSize.y));
+            float minHalf = min(halfSize.x, halfSize.y);
+            float r = min(corner, minHalf);
             float2 p = fragCoord - halfSize;
 
             float d = sdRoundBox(p, halfSize, r);
-            float minHalf = min(halfSize.x, halfSize.y);
-            // Bisel proporcional al tamaño de la cápsula (visible en pantallas 1080p/1440p de alta densidad).
-            float bevel = minHalf * 0.88;
+            float bevel = minHalf * 0.92;
             float edge = smoothstep(-bevel, 0.0, d);
-            float curve = edge * edge;
+            float curve = edge * edge * edge;
 
             float eps = 2.0;
             float dx = sdRoundBox(p + float2(eps, 0.0), halfSize, r) - sdRoundBox(p - float2(eps, 0.0), halfSize, r);
             float dy = sdRoundBox(p + float2(0.0, eps), halfSize, r) - sdRoundBox(p - float2(0.0, eps), halfSize, r);
             float2 normal = normalize(float2(dx, dy) + float2(0.0001, 0.0001));
 
-            // Refracción líquida fluida y pronunciada tipo lente convexa con dispersión cromática RGB.
-            float wave = sin(fragCoord.x * 0.016 + phase) * cos(fragCoord.y * 0.024 - phase * 0.7);
-            float2 fluidRipple = float2(wave, cos(fragCoord.x * 0.014 - phase)) * (2.5 + curve * 7.0);
+            // Lente convexa pronunciada + ondulación fluida y dispersión cromática RGB en los bordes.
+            float wave = sin(fragCoord.x * 0.015 + phase) * cos(fragCoord.y * 0.022 - phase * 0.7);
+            float2 fluidRipple = float2(wave, cos(fragCoord.x * 0.013 - phase)) * (3.0 + curve * 8.0);
 
-            float lensStrength = minHalf * 0.42;
+            // Desplazamiento fuerte de lente hacia afuera del borde (efecto lupa / gota de cristal).
+            float lensStrength = minHalf * 0.65;
             float2 shift = -normal * (curve * lensStrength) + fluidRipple;
-            float2 disp = normal * (curve * 5.5);
+            float2 disp = normal * (curve * 9.0);
             float2 minC = float2(1.0, 1.0);
             float2 maxC = max(resolution - 1.0, minC);
 
             half4 cR = content.eval(clamp(fragCoord + shift + disp, minC, maxC));
             half4 cG = content.eval(clamp(fragCoord + shift, minC, maxC));
             half4 cB = content.eval(clamp(fragCoord + shift - disp, minC, maxC));
-            half3 col = half3(cR.r, cG.g, cB.b);
+            float3 col = float3(cR.r, cG.g, cB.b);
 
-            float lightDir = dot(normal, normalize(float2(-0.65, -0.76)));
+            float lightDir = dot(normal, normalize(float2(-0.55, -0.83)));
             float topSpec = max(lightDir, 0.0);
-            float rimGlow = curve * curve;
-            col += half3(1.0) * half(rimGlow * (0.09 + 0.24 * topSpec * topSpec));
-            col += half3(tint) * half(rimGlow * (0.07 + 0.04 * (wave * 0.5 + 0.5)));
+            float rimGlow = edge * edge * edge;
+            col += float3(1.0, 1.0, 1.0) * (rimGlow * (0.12 + 0.30 * topSpec * topSpec));
+            col += tint * (rimGlow * (0.08 + 0.05 * (wave * 0.5 + 0.5)));
 
-            return half4(col, cG.a);
+            return half4(col.r, col.g, col.b, cG.a);
         }
         """
 
