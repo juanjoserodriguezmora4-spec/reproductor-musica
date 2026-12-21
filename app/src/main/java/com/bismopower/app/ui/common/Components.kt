@@ -40,10 +40,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bismopower.app.ui.theme.BismoColors
 import com.bismopower.app.ui.theme.LocalBismo
+import com.bismopower.app.ui.theme.LocalReduceTransparency
 import com.bismopower.app.ui.theme.LocalSolid
 import com.bismopower.app.ui.theme.LocalVisualStyle
 import com.bismopower.app.ui.theme.T
 import com.bismopower.app.ui.theme.VisualStyle
+import com.bismopower.app.ui.theme.blurSupported
 import io.github.fletchmckee.liquid.liquid
 import java.util.Locale
 
@@ -312,11 +314,11 @@ fun Modifier.nowPlaying(
     c: BismoColors,
     shape: Shape = RoundedCornerShape(12.dp),
 ): Modifier {
-    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID && !LocalSolid.current
+    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID && !LocalReduceTransparency.current
     if (liquid) {
         val bgLiquid = LocalBgLiquid.current
         val base =
-            if (bgLiquid != null) {
+            if (blurSupported && bgLiquid != null) {
                 this.liquid(bgLiquid) {
                     this.shape = shape
                     frost = 3.dp
@@ -330,12 +332,12 @@ fun Modifier.nowPlaying(
             } else {
                 this.background(
                     Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = if (c.dark) 0.16f else 0.30f),
-                        0.35f to c.accent.copy(alpha = if (c.dark) 0.14f else 0.12f),
+                        0f to Color.White.copy(alpha = if (c.dark) 0.18f else 0.34f),
+                        0.35f to c.accent.copy(alpha = if (c.dark) 0.16f else 0.14f),
                         1f to c.accent.copy(alpha = if (c.dark) 0.08f else 0.06f),
                     ),
                     shape,
-                )
+                ).border(2.dp, liquidInnerDepthRim(c.dark), shape)
             }
         return base.border(
             1.25.dp,

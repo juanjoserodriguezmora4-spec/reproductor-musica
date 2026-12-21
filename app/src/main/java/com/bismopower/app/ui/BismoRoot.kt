@@ -61,7 +61,10 @@ import com.bismopower.app.ui.sheets.SheetHost
 import com.bismopower.app.ui.sheets.rememberTrackDeleter
 import com.bismopower.app.ui.sheets.toast
 import com.bismopower.app.ui.theme.LocalBismo
+import com.bismopower.app.ui.theme.LocalReduceTransparency
 import com.bismopower.app.ui.theme.LocalSolid
+import com.bismopower.app.ui.theme.LocalVisualStyle
+import com.bismopower.app.ui.theme.VisualStyle
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import io.github.fletchmckee.liquid.liquefiable
@@ -152,19 +155,21 @@ fun BismoRoot(
                 }
             }
 
-            // Sin desenfoque, un degradado suave separa el contenido de las barras.
+            // Sin desenfoque (salvo Liquid Glass translúcido), un degradado suave separa el contenido de las barras.
             val bg = LocalBismo.current.bg
+            val liquidGlassOn = LocalVisualStyle.current == VisualStyle.LIQUID && !LocalReduceTransparency.current
+            val fadeBottom = solid && !liquidGlassOn
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .then(
-                        if (solid) {
+                        if (fadeBottom) {
                             Modifier.background(Brush.verticalGradient(0f to bg.copy(alpha = 0f), 0.5f to bg.copy(alpha = 0.7f), 1f to bg))
                         } else {
                             Modifier
                         },
-                    ).padding(top = if (solid) 28.dp else 0.dp)
+                    ).padding(top = if (fadeBottom) 28.dp else 0.dp)
                     .navigationBarsPadding(),
             ) {
                 if (selection.active) {

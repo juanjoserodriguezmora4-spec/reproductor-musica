@@ -393,6 +393,9 @@ val LocalVisualStyle = staticCompositionLocalOf { VisualStyle.BRUMA }
 /** true = paneles sólidos sin desenfoque (Android 8 a 11, "Reducir transparencia", Minimalista u OLED). */
 val LocalSolid = staticCompositionLocalOf { false }
 
+/** true = el usuario activó manualmente "Reducir transparencia" en Ajustes. */
+val LocalReduceTransparency = staticCompositionLocalOf { false }
+
 /** El desenfoque real (RenderEffect) solo es eficiente desde Android 12. */
 val blurSupported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
@@ -543,6 +546,7 @@ fun BismoTheme(
         LocalBismoDark provides darkBase,
         LocalVisualStyle provides vStyle,
         LocalSolid provides solid,
+        LocalReduceTransparency provides reduceTransparency,
     ) {
         MaterialTheme(colorScheme = scheme, typography = BismoTypography, content = content)
     }

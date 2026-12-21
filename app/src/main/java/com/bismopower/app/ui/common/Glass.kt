@@ -35,9 +35,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.bismopower.app.ui.theme.LocalBismo
+import com.bismopower.app.ui.theme.LocalReduceTransparency
 import com.bismopower.app.ui.theme.LocalSolid
 import com.bismopower.app.ui.theme.LocalVisualStyle
 import com.bismopower.app.ui.theme.VisualStyle
+import com.bismopower.app.ui.theme.blurSupported
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
@@ -76,29 +78,43 @@ fun FloatingGlass(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val style = LocalVisualStyle.current
-    val solid = LocalSolid.current
+    val reduceTransparency = LocalReduceTransparency.current
     val liquidState = LocalLiquid.current
-    if (style != VisualStyle.LIQUID || solid || liquidState == null) {
+    if (style != VisualStyle.LIQUID || reduceTransparency) {
         Box(modifier.glass(shape, strong = true, blur = true), content = content)
         return
     }
     val c = LocalBismo.current
     val dark = c.dark
-    val tintColor = if (dark) Color(0x10080C18) else Color(0x14FFFFFF)
+    if (blurSupported && liquidState != null) {
+        val tintColor = if (dark) Color(0x10080C18) else Color(0x14FFFFFF)
+        Box(
+            modifier
+                .liquid(liquidState) {
+                    this.shape = shape
+                    frost = 2.5.dp
+                    refraction = 0.42f
+                    curve = 0.48f
+                    edge = 0.09f
+                    dispersion = 0.05f
+                    saturation = 1.25f
+                    contrast = 1.05f
+                    tint = tintColor
+                }.background(liquidMeniscusBrush(dark), shape)
+                .border(1.2.dp, liquidFresnelRim(dark, c.accent), shape),
+            content = content,
+        )
+        return
+    }
+    // Android 8–11 (ej. EMUI 12 / Android 10): cristal líquido 3D translúcido puro en Compose.
+    val baseFill = if (dark) Color(0x52080C18) else Color(0x4DFFFFFF)
     Box(
         modifier
-            .liquid(liquidState) {
-                this.shape = shape
-                frost = 2.5.dp
-                refraction = 0.42f
-                curve = 0.48f
-                edge = 0.09f
-                dispersion = 0.05f
-                saturation = 1.25f
-                contrast = 1.05f
-                tint = tintColor
-            }.background(liquidMeniscusBrush(dark), shape)
-            .border(1.2.dp, liquidFresnelRim(dark, c.accent), shape),
+            .clip(shape)
+            .background(baseFill, shape)
+            .background(liquidMeniscusBrush(dark), shape)
+            .border(2.2.dp, liquidInnerDepthRim(dark), shape)
+            .border(1.3.dp, liquidFresnelRim(dark, c.accent), shape),
         content = content,
     )
 }
@@ -120,6 +136,7 @@ fun Modifier.glass(
     val c = LocalBismo.current
     val style = LocalVisualStyle.current
     val solid = LocalSolid.current
+    val reduceTransparency = LocalReduceTransparency.current
     val haze = LocalHaze.current
 
     when (style) {
@@ -139,14 +156,14 @@ fun Modifier.glass(
                 .border(1.dp, rim, shape)
         }
         VisualStyle.LIQUID -> {
-            if (solid) {
+            if (reduceTransparency) {
                 return this
                     .clip(shape)
                     .background(c.solid, shape)
                     .border(1.dp, c.border, shape)
             }
             val source = if (blur) LocalLiquid.current else LocalBgLiquid.current
-            if (source != null) {
+            if (blurSupported && source != null) {
                 val tintColor =
                     if (c.dark) {
                         if (strong) Color(0x14080C18) else Color(0x0E080C18)
@@ -166,12 +183,12 @@ fun Modifier.glass(
                     }.background(liquidMeniscusBrush(c.dark), shape)
                     .border(1.15.dp, liquidFresnelRim(c.dark, c.accent), shape)
             }
-            if (blur) return floatingLiquidGlass(shape, shadow, solid, haze)
             return this
                 .clip(shape)
                 .background(liquidCardBrush(c.dark, strong, c.accent), shape)
+                .background(liquidMeniscusBrush(c.dark), shape)
                 .border(2.dp, liquidInnerDepthRim(c.dark), shape)
-                .border(1.2.dp, liquidFresnelRim(c.dark, c.accent), shape)
+                .border(1.25.dp, liquidFresnelRim(c.dark, c.accent), shape)
         }
         VisualStyle.BRUMA -> {
             if (blur) return floatingGlass(shape, shadow, solid, haze)
@@ -423,6 +440,7 @@ fun Modifier.glassSegment(
     val c = LocalBismo.current
     val style = LocalVisualStyle.current
     val solid = LocalSolid.current
+    val reduceTransparency = LocalReduceTransparency.current
     val first = index == 0
     val last = index == count - 1
     val top = if (first) 20.dp else 0.dp
@@ -431,7 +449,7 @@ fun Modifier.glassSegment(
 
     val bgLiquid = LocalBgLiquid.current
     val filled =
-        if (style == VisualStyle.LIQUID && !solid && bgLiquid != null) {
+        if (style == VisualStyle.LIQUID && !reduceTransparency && blurSupported && bgLiquid != null) {
             this.liquid(bgLiquid) {
                 this.shape = shape
                 frost = 4.dp
@@ -442,7 +460,7 @@ fun Modifier.glassSegment(
                 saturation = 1.15f
                 tint = if (c.dark) Color(0x10080C18) else Color(0x14FFFFFF)
             }
-        } else if (style == VisualStyle.LIQUID && !solid) {
+        } else if (style == VisualStyle.LIQUID && !reduceTransparency) {
             this.background(liquidCardBrush(c.dark, strong = false, accent = c.accent), shape)
         } else {
             this.background(if (solid) c.solid else c.glass, shape)
