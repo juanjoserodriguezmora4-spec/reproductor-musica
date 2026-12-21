@@ -4,6 +4,12 @@ import android.graphics.RenderEffect as AndroidRenderEffect
 import android.graphics.RuntimeShader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -109,8 +116,17 @@ private fun BoxScope.LiquidRefractiveBackdrop(
     val dark = c.dark
     val cornerPx = with(LocalDensity.current) { cornerDp.toPx() }
     val shader = remember { LiquidAgsl.createShader() }
-    // Interior casi puro de cristal húmedo (sin velo gris ni blanco lechoso) para ver claro lo que pasa detrás.
-    val fill = if (dark) Color(0x07FFFFFF) else Color(0x24FFFFFF)
+    // Fase fluida continua para la refracción líquida en los biseles curvos.
+    val fluid = rememberInfiniteTransition(label = "liquidFluid")
+    val phase by
+        fluid.animateFloat(
+            initialValue = 0f,
+            targetValue = 6.2831855f,
+            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
+            label = "liquidPhase",
+        )
+    // Cristal húmedo translúcido: deja leer las letras de atrás difuminadas y refractadas.
+    val fill = if (dark) Color(0x0AFFFFFF) else Color(0x2EFFFFFF)
 
     Box(
         Modifier
@@ -125,6 +141,7 @@ private fun BoxScope.LiquidRefractiveBackdrop(
                             shader.setFloatUniform("resolution", size.width, size.height)
                             shader.setFloatUniform("corner", cornerPx)
                             shader.setFloatUniform("tint", c.accent.red, c.accent.green, c.accent.blue)
+                            shader.setFloatUniform("phase", phase)
                             renderEffect = AndroidRenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
                         }
                     }
@@ -136,7 +153,7 @@ private fun BoxScope.LiquidRefractiveBackdrop(
                 HazeStyle(
                     backgroundColor = c.bg,
                     tints = listOf(HazeTint(fill)),
-                    blurRadius = 5.5.dp,
+                    blurRadius = 10.dp,
                     noiseFactor = 0f,
                 ),
             ),
@@ -258,7 +275,7 @@ private fun Modifier.floatingLiquidGlass(
                 HazeStyle(
                     backgroundColor = c.bg,
                     tints = listOf(HazeTint(fill)),
-                    blurRadius = 5.5.dp,
+                    blurRadius = 10.dp,
                     noiseFactor = 0f,
                 ),
             )
@@ -372,6 +389,25 @@ internal fun liquidMeniscusBrush(dark: Boolean): Brush =
             0.20f to Color.Transparent,
             0.82f to Color.Transparent,
             1f to Color.White.copy(alpha = 0.20f),
+        )
+    }
+
+/** Cápsula interior de vidrio líquido para la pestaña activa (desliza al ras dentro de la barra). */
+internal fun liquidActivePillBrush(
+    dark: Boolean,
+    accent: Color,
+): Brush =
+    if (dark) {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.24f),
+            0.45f to Color.White.copy(alpha = 0.10f),
+            1f to accent.copy(alpha = 0.14f),
+        )
+    } else {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.88f),
+            0.55f to Color.White.copy(alpha = 0.56f),
+            1f to accent.copy(alpha = 0.12f),
         )
     }
 
@@ -642,6 +678,7 @@ private object LiquidAgsl {
         uniform float2 resolution;
         uniform float corner;
         uniform float3 tint;
+        uniform float phase;
 
         float sdRoundBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + r;
@@ -654,7 +691,7 @@ private object LiquidAgsl {
             float2 p = fragCoord - halfSize;
 
             float d = sdRoundBox(p, halfSize, r);
-            float bevel = min(min(halfSize.x, halfSize.y), 18.0);
+            float bevel = min(min(halfSize.x, halfSize.y), 22.0);
             float edge = smoothstep(-bevel, 0.0, d);
             float curve = edge * edge;
 
@@ -663,8 +700,12 @@ private object LiquidAgsl {
             float dy = sdRoundBox(p + float2(0.0, eps), halfSize, r) - sdRoundBox(p - float2(0.0, eps), halfSize, r);
             float2 normal = normalize(float2(dx, dy) + float2(0.0001, 0.0001));
 
-            float2 shift = -normal * (curve * 12.0);
-            float2 disp = normal * (curve * 1.6);
+            // Ondulación fluida suave en la refracción del cristal líquido.
+            float wave = sin(fragCoord.x * 0.022 + phase) * cos(fragCoord.y * 0.032 - phase * 0.7);
+            float2 fluidRipple = float2(wave, cos(fragCoord.x * 0.018 - phase)) * (1.8 + curve * 3.5);
+
+            float2 shift = -normal * (curve * 13.5) + fluidRipple;
+            float2 disp = normal * (curve * 1.9);
             float2 minC = float2(1.0, 1.0);
             float2 maxC = max(resolution - 1.0, minC);
 
@@ -676,8 +717,8 @@ private object LiquidAgsl {
             float lightDir = dot(normal, normalize(float2(-0.65, -0.76)));
             float topSpec = max(lightDir, 0.0);
             float rimGlow = curve * curve;
-            col += half3(1.0) * half(rimGlow * (0.06 + 0.16 * topSpec * topSpec));
-            col += half3(tint) * half(rimGlow * 0.05);
+            col += half3(1.0) * half(rimGlow * (0.07 + 0.18 * topSpec * topSpec));
+            col += half3(tint) * half(rimGlow * (0.05 + 0.03 * (wave * 0.5 + 0.5)));
 
             return half4(col, cG.a);
         }

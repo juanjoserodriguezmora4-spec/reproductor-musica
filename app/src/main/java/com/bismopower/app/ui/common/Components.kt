@@ -1,6 +1,8 @@
 package com.bismopower.app.ui.common
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -8,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,34 +57,58 @@ fun Segmented(
     val liquid = LocalVisualStyle.current == VisualStyle.LIQUID
     val outerShape = if (liquid) CircleShape else Corners.button
     val pillShape = if (liquid) CircleShape else RoundedCornerShape(10.dp)
-    Row(
+    val count = options.size.coerceAtLeast(1)
+    val slideIdx by animateFloatAsState(
+        targetValue = selected.coerceIn(0, count - 1).toFloat(),
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 440f),
+        label = "segSlide",
+    )
+    BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .glass(outerShape, shadow = false)
-            .padding(horizontal = if (liquid) 8.dp else 4.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(4.dp),
     ) {
-        options.forEachIndexed { i, label ->
-            val on = i == selected
-            val labelColor by animateColorAsState(
-                targetValue =
-                    when {
-                        liquid && on -> c.accent
-                        on -> c.text
-                        else -> c.muted
-                    },
-                label = "segColor",
-            )
+        val slotW = maxWidth / count
+        // Cápsula interior deslizante con física spring (vidrio líquido en Liquid Glass, sólida en el resto).
+        Box(
+            Modifier
+                .matchParentSize(),
+        ) {
             Box(
                 Modifier
-                    .weight(1f)
+                    .offset(x = slotW * slideIdx)
+                    .width(slotW)
+                    .fillMaxHeight()
                     .clip(pillShape)
-                    .background(if (!liquid && on) c.selected else Color.Transparent, pillShape)
-                    .clickable { onSelect(i) }
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label, style = T.label, color = labelColor, maxLines = 1)
+                    .then(
+                        if (liquid) {
+                            Modifier
+                                .background(liquidActivePillBrush(c.dark, c.accent), pillShape)
+                                .border(1.dp, liquidFresnelRim(c.dark, c.accent), pillShape)
+                        } else {
+                            Modifier.background(c.selected, pillShape)
+                        },
+                    ),
+            )
+        }
+        Row(Modifier.fillMaxWidth()) {
+            options.forEachIndexed { i, label ->
+                val on = i == selected
+                val labelColor by animateColorAsState(
+                    targetValue = if (on) c.text else c.muted,
+                    label = "segColor",
+                )
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(pillShape)
+                        .clickable { onSelect(i) }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, style = T.label, color = labelColor, maxLines = 1)
+                }
             }
         }
     }
@@ -275,14 +303,35 @@ fun ListRow(
 }
 
 /**
- * Marca la fila de la canción que suena: un brillo del color de acento que sale desde la
- * izquierda y un borde que se apaga hacia la derecha. Quieto (sin animación continua).
+ * Marca la fila de la canción que suena: en Liquid Glass usa una cápsula de cristal translúcido
+ * con filo especular brillante; en el resto, un brillo suave del color de acento.
  */
+@Composable
 fun Modifier.nowPlaying(
     c: BismoColors,
     shape: Shape = RoundedCornerShape(12.dp),
-): Modifier =
-    this
+): Modifier {
+    val liquid = LocalVisualStyle.current == VisualStyle.LIQUID && !LocalSolid.current
+    if (liquid) {
+        return this
+            .background(
+                Brush.horizontalGradient(
+                    0f to c.accent.copy(alpha = if (c.dark) 0.22f else 0.16f),
+                    0.5f to Color.White.copy(alpha = if (c.dark) 0.08f else 0.45f),
+                    1f to c.accent.copy(alpha = if (c.dark) 0.10f else 0.08f),
+                ),
+                shape,
+            ).border(
+                1.15.dp,
+                Brush.linearGradient(
+                    0f to Color.White.copy(alpha = if (c.dark) 0.65f else 0.95f),
+                    0.45f to c.accent.copy(alpha = 0.55f),
+                    1f to Color.White.copy(alpha = if (c.dark) 0.35f else 0.80f),
+                ),
+                shape,
+            )
+    }
+    return this
         .background(
             Brush.horizontalGradient(
                 0f to c.accent.copy(alpha = if (c.dark) 0.26f else 0.18f),
@@ -299,6 +348,7 @@ fun Modifier.nowPlaying(
             ),
             shape,
         )
+}
 
 /** Carátula pequeña de una fila; si es la canción que suena, encima va el ícono de ondas. */
 @Composable

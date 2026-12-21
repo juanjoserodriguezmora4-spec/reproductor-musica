@@ -36,15 +36,20 @@ import com.bismopower.app.ui.common.nowPlaying
 import com.bismopower.app.ui.theme.LocalBismo
 import com.bismopower.app.ui.theme.T
 
-private val RowShape = RoundedCornerShape(12.dp)
-private val BadgeShape = RoundedCornerShape(4.dp)
-private val BadgeText = T.tiny.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp, lineHeight = 11.sp)
+private val RowShape = RoundedCornerShape(14.dp)
+private val BadgeShape = RoundedCornerShape(6.dp)
+private val BadgeText = T.tiny.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp, lineHeight = 11.sp)
 private val SongTitle = T.title.copy(fontSize = 16.5.sp, fontWeight = FontWeight.Medium)
 private val SongInfo = T.small.copy(fontSize = 13.sp, fontWeight = FontWeight.Normal)
 
 /** Escala del nombre de las canciones (Ajustes → Biblioteca → Tamaño de los nombres). */
 val LocalSongTextScale = staticCompositionLocalOf { 1f }
-private val HiResGold = Brush.linearGradient(listOf(Color(0xFFF4D27A), Color(0xFFD9A441)))
+private val HiResColor = Color(0xFFF4D27A)
+private val HiResLight = Color(0xFFB77908)
+private val LosslessColor = Color(0xFF4CC9F0)
+private val LosslessLight = Color(0xFF0A7FBF)
+private val SqColor = Color(0xFF3CCFB4)
+private val SqLight = Color(0xFF0D8A7E)
 
 /**
  * Fila de canción sin carátula (como Poweramp): título grande y debajo el formato, la calidad y
@@ -91,24 +96,25 @@ fun SongRow(
             Spacer(Modifier.width(8.dp))
         }
         Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    track.title,
+                    style = titleStyle,
+                    color = if (highlight) c.accent else c.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                QualityBadges(track)
+            }
+            Spacer(Modifier.height(3.dp))
             Text(
-                track.title,
-                style = titleStyle,
-                color = if (highlight) c.accent else c.text,
+                songInfo(track),
+                style = infoStyle,
+                color = c.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                QualityBadges(track)
-                Text(
-                    songInfo(track),
-                    style = infoStyle,
-                    color = c.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
         trailing()
     }
@@ -117,47 +123,46 @@ fun SongRow(
 /** "Artista - Álbum" (sin el álbum si no se conoce). */
 private fun songInfo(t: TrackEntity): String = if (t.album.isBlank() || t.album == UNKNOWN_ALBUM) t.artist else "${t.artist} - ${t.album}"
 
-/** Etiquetas de formato (MP3, FLAC…) y de calidad (HQ, SQ, HI-RES), con su espacio a la derecha. */
+/** Etiqueta refinada de calidad (HI-RES dorado, FLAC/WAV azul-cian, SQ verde agua, HQ acento) junto al título. */
 @Composable
 fun QualityBadges(t: TrackEntity) {
     val c = LocalBismo.current
-    if (t.format.isNotEmpty()) {
-        Text(
-            t.format,
-            style = BadgeText,
-            color = c.muted,
-            maxLines = 1,
-            modifier =
-                Modifier
-                    .border(1.dp, c.muted.copy(alpha = 0.55f), BadgeShape)
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
-        )
-        Spacer(Modifier.width(5.dp))
-    }
     val q = AudioFormat.quality(t.format, t.bitrate, t.bits, t.sampleRate)
-    if (q != AudioQuality.NONE) {
-        val m =
-            when (q) {
-                AudioQuality.HQ -> Modifier.border(1.dp, c.accent.copy(alpha = 0.8f), BadgeShape)
-                AudioQuality.SQ -> Modifier.background(c.accent, BadgeShape)
-                else -> Modifier.background(HiResGold, BadgeShape)
-            }
-        Text(
-            q.label,
-            style = BadgeText,
-            color =
-                when (q) {
-                    AudioQuality.HQ -> c.accent
-                    AudioQuality.SQ -> c.onAccent
-                    else -> Color(0xFF2A1D00)
-                },
-            maxLines = 1,
-            modifier = m.padding(horizontal = 4.dp, vertical = 1.dp),
-        )
-        Spacer(Modifier.width(6.dp))
-    } else if (t.format.isNotEmpty()) {
-        Spacer(Modifier.width(1.dp))
+    val isLossless = AudioFormat.isLossless(t.format, t.bitrate)
+    val label: String
+    val tint: Color
+    when {
+        q == AudioQuality.HIRES -> {
+            label = "HI-RES"
+            tint = if (c.dark) HiResColor else HiResLight
+        }
+        isLossless && t.format.isNotEmpty() -> {
+            label = t.format
+            tint = if (c.dark) LosslessColor else LosslessLight
+        }
+        q == AudioQuality.SQ -> {
+            label = "SQ"
+            tint = if (c.dark) SqColor else SqLight
+        }
+        q == AudioQuality.HQ -> {
+            label = "HQ"
+            tint = c.accent
+        }
+        else -> return
     }
+    Spacer(Modifier.width(7.dp))
+    Text(
+        label,
+        style = BadgeText,
+        color = tint,
+        maxLines = 1,
+        modifier =
+            Modifier
+                .clip(BadgeShape)
+                .background(tint.copy(alpha = if (c.dark) 0.13f else 0.10f), BadgeShape)
+                .border(1.dp, tint.copy(alpha = if (c.dark) 0.62f else 0.55f), BadgeShape)
+                .padding(horizontal = 5.dp, vertical = 1.5.dp),
+    )
 }
 
 /** Línea fina entre dos filas de canciones. */

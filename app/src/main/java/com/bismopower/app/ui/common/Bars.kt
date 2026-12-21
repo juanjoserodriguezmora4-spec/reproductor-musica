@@ -2,16 +2,22 @@ package com.bismopower.app.ui.common
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,26 +83,63 @@ fun BottomNav(
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .fillMaxWidth(),
     ) {
-        Row(
+        BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (liquid) 10.dp else 6.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
+                .padding(horizontal = if (liquid) 6.dp else 6.dp, vertical = 6.dp),
         ) {
-            TABS.forEachIndexed { i, t ->
-                val on = current == i
-                val tint by animateColorAsState(if (on) c.accent else c.muted, label = "tab")
-                val itemShape = if (liquid) CircleShape else Corners.button
-                Column(
+            val slotW = maxWidth / TABS.size
+            val slideIdx by animateFloatAsState(
+                targetValue = current.toFloat(),
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 420f),
+                label = "navSlide",
+            )
+            if (liquid) {
+                // Cápsula de vidrio interior que se desliza suavemente al cambiar de pestaña.
+                Box(
                     Modifier
-                        .clip(itemShape)
-                        .background(if (!liquid && on) c.accentSoft else Color.Transparent)
-                        .clickable { onSelect(i) }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .matchParentSize()
+                        .padding(vertical = 0.dp),
                 ) {
-                    Icon(t.icon, t.label, tint = tint, modifier = Modifier.size(22.dp))
-                    Text(t.label, style = T.tiny, color = tint, maxLines = 1)
+                    Box(
+                        Modifier
+                            .offset(x = slotW * slideIdx)
+                            .width(slotW)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(liquidActivePillBrush(c.dark, c.accent), CircleShape)
+                            .border(1.dp, liquidFresnelRim(c.dark, c.accent), CircleShape),
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceAround,
+            ) {
+                TABS.forEachIndexed { i, t ->
+                    val on = current == i
+                    val tint by animateColorAsState(
+                        targetValue =
+                            when {
+                                liquid && on -> c.text
+                                on -> c.accent
+                                else -> c.muted
+                            },
+                        label = "tab",
+                    )
+                    val itemShape = if (liquid) CircleShape else Corners.button
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(itemShape)
+                            .background(if (!liquid && on) c.accentSoft else Color.Transparent)
+                            .clickable { onSelect(i) }
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(t.icon, t.label, tint = tint, modifier = Modifier.size(22.dp))
+                        Text(t.label, style = T.tiny, color = tint, maxLines = 1)
+                    }
                 }
             }
         }
