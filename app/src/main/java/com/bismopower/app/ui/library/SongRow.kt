@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -32,6 +33,11 @@ import com.bismopower.app.data.db.TrackEntity
 import com.bismopower.app.library.AudioFormat
 import com.bismopower.app.library.AudioQuality
 import com.bismopower.app.library.UNKNOWN_ALBUM
+import com.bismopower.app.library.artKey
+import com.bismopower.app.library.artUri
+import com.bismopower.app.ui.common.BI
+import com.bismopower.app.ui.common.RowArt
+import com.bismopower.app.ui.common.Thumb
 import com.bismopower.app.ui.common.nowPlaying
 import com.bismopower.app.ui.theme.LocalBismo
 import com.bismopower.app.ui.theme.T
@@ -94,6 +100,11 @@ fun SongRow(
                 Text(number, style = T.small, color = c.muted)
             }
             Spacer(Modifier.width(8.dp))
+        } else {
+            RowArt(playing = highlight, corner = 10.dp) {
+                Thumb(track.artUri(), track.artKey(), Modifier.size(44.dp), corner = 10.dp, icon = BI.Music)
+            }
+            Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

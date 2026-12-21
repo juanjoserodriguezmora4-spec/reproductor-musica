@@ -125,8 +125,8 @@ private fun BoxScope.LiquidRefractiveBackdrop(
             animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
             label = "liquidPhase",
         )
-    // Cristal húmedo translúcido: deja leer las letras de atrás difuminadas y refractadas.
-    val fill = if (dark) Color(0x0AFFFFFF) else Color(0x2EFFFFFF)
+    // Cristal húmedo muy transparente (oscuro y claro): deja ver y curvar las letras y portadas de atrás.
+    val fill = if (dark) Color(0x08FFFFFF) else Color(0x1EFFFFFF)
 
     Box(
         Modifier
@@ -153,7 +153,7 @@ private fun BoxScope.LiquidRefractiveBackdrop(
                 HazeStyle(
                     backgroundColor = c.bg,
                     tints = listOf(HazeTint(fill)),
-                    blurRadius = 10.dp,
+                    blurRadius = 3.5.dp,
                     noiseFactor = 0f,
                 ),
             ),
@@ -275,7 +275,7 @@ private fun Modifier.floatingLiquidGlass(
                 HazeStyle(
                     backgroundColor = c.bg,
                     tints = listOf(HazeTint(fill)),
-                    blurRadius = 10.dp,
+                    blurRadius = 3.5.dp,
                     noiseFactor = 0f,
                 ),
             )
@@ -691,21 +691,24 @@ private object LiquidAgsl {
             float2 p = fragCoord - halfSize;
 
             float d = sdRoundBox(p, halfSize, r);
-            float bevel = min(min(halfSize.x, halfSize.y), 22.0);
+            float minHalf = min(halfSize.x, halfSize.y);
+            // Bisel proporcional al tamaño de la cápsula (visible en pantallas 1080p/1440p de alta densidad).
+            float bevel = minHalf * 0.88;
             float edge = smoothstep(-bevel, 0.0, d);
             float curve = edge * edge;
 
-            float eps = 1.5;
+            float eps = 2.0;
             float dx = sdRoundBox(p + float2(eps, 0.0), halfSize, r) - sdRoundBox(p - float2(eps, 0.0), halfSize, r);
             float dy = sdRoundBox(p + float2(0.0, eps), halfSize, r) - sdRoundBox(p - float2(0.0, eps), halfSize, r);
             float2 normal = normalize(float2(dx, dy) + float2(0.0001, 0.0001));
 
-            // Ondulación fluida suave en la refracción del cristal líquido.
-            float wave = sin(fragCoord.x * 0.022 + phase) * cos(fragCoord.y * 0.032 - phase * 0.7);
-            float2 fluidRipple = float2(wave, cos(fragCoord.x * 0.018 - phase)) * (1.8 + curve * 3.5);
+            // Refracción líquida fluida y pronunciada tipo lente convexa con dispersión cromática RGB.
+            float wave = sin(fragCoord.x * 0.016 + phase) * cos(fragCoord.y * 0.024 - phase * 0.7);
+            float2 fluidRipple = float2(wave, cos(fragCoord.x * 0.014 - phase)) * (2.5 + curve * 7.0);
 
-            float2 shift = -normal * (curve * 13.5) + fluidRipple;
-            float2 disp = normal * (curve * 1.9);
+            float lensStrength = minHalf * 0.42;
+            float2 shift = -normal * (curve * lensStrength) + fluidRipple;
+            float2 disp = normal * (curve * 5.5);
             float2 minC = float2(1.0, 1.0);
             float2 maxC = max(resolution - 1.0, minC);
 
@@ -717,8 +720,8 @@ private object LiquidAgsl {
             float lightDir = dot(normal, normalize(float2(-0.65, -0.76)));
             float topSpec = max(lightDir, 0.0);
             float rimGlow = curve * curve;
-            col += half3(1.0) * half(rimGlow * (0.07 + 0.18 * topSpec * topSpec));
-            col += half3(tint) * half(rimGlow * (0.05 + 0.03 * (wave * 0.5 + 0.5)));
+            col += half3(1.0) * half(rimGlow * (0.09 + 0.24 * topSpec * topSpec));
+            col += half3(tint) * half(rimGlow * (0.07 + 0.04 * (wave * 0.5 + 0.5)));
 
             return half4(col, cG.a);
         }
