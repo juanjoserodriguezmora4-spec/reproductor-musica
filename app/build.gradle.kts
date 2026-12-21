@@ -86,7 +86,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
 
-    // Vidrio esmerilado: desenfoque de lo que hay detrás (Android 12+).
+    // Vidrio esmerilado y cristal líquido real con refracción en GPU.
     implementation("dev.chrisbanes.haze:haze:1.7.3")
+    implementation("io.github.fletchmckee.liquid:liquid:1.1.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
 }

@@ -1,15 +1,5 @@
 package com.bismopower.app.ui.common
 
-import android.graphics.RenderEffect as AndroidRenderEffect
-import android.graphics.RuntimeShader
-import android.os.Build
-import androidx.annotation.RequiresApi
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -19,8 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,15 +25,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -56,6 +42,10 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import io.github.fletchmckee.liquid.LiquidState
+import io.github.fletchmckee.liquid.liquefiable
+import io.github.fletchmckee.liquid.liquid
+import io.github.fletchmckee.liquid.rememberLiquidState
 
 /** Esquinas del sistema de diseño. */
 object Corners {
@@ -67,12 +57,16 @@ object Corners {
 /** Lo que hay detrás de las barras flotantes; los paneles con `blur = true` lo desenfocan. */
 val LocalHaze = staticCompositionLocalOf<HazeState?> { null }
 
+/** Fuente de píxeles de toda la pantalla para la refracción Liquid Glass de las barras flotantes. */
+val LocalLiquid = staticCompositionLocalOf<LiquidState?> { null }
+
+/** Fuente de píxeles del fondo aurora para tarjetas (Álbumes, Artistas, Carpetas, Ajustes y pestañas). */
+val LocalBgLiquid = staticCompositionLocalOf<LiquidState?> { null }
+
 /**
  * Contenedor para barras flotantes (barra inferior, mini reproductor, barra de selección).
- *
- * En [VisualStyle.LIQUID] (Android 13+) separa el fondo óptico en su propia capa con el shader AGSL
- * de lente convexa: así curva y refracta en tiempo real las filas y ondas que pasan por debajo en
- * los bordes redondeados, manteniendo los íconos y textos de adelante totalmente nítidos.
+ * En [VisualStyle.LIQUID] aplica refracción real de lente convexa con dispersión cromática
+ * usando `io.github.fletchmckee.liquid` sobre toda la pantalla que se desliza por debajo.
  */
 @Composable
 fun FloatingGlass(
@@ -83,89 +77,29 @@ fun FloatingGlass(
 ) {
     val style = LocalVisualStyle.current
     val solid = LocalSolid.current
-    val haze = LocalHaze.current
-    if (style != VisualStyle.LIQUID || solid || haze == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+    val liquidState = LocalLiquid.current
+    if (style != VisualStyle.LIQUID || solid || liquidState == null) {
         Box(modifier.glass(shape, strong = true, blur = true), content = content)
         return
     }
     val c = LocalBismo.current
     val dark = c.dark
-    val contour = if (dark) Color.Black.copy(alpha = 0.65f) else Color(0xFF0F172A).copy(alpha = 0.22f)
+    val tintColor = if (dark) Color(0x10080C18) else Color(0x14FFFFFF)
     Box(
         modifier
-            .shadow(
-                if (dark) 12.dp else 14.dp,
-                shape,
-                ambientColor = if (dark) Color.Black else Color(0x450F172A),
-                spotColor = if (dark) Color.Black else Color(0x450F172A),
-            ).outerLine(shape, contour, if (dark) 1.dp else 0.8.dp),
-    ) {
-        LiquidRefractiveBackdrop(shape = shape, cornerDp = cornerDp, haze = haze)
-        content()
-    }
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-@Composable
-private fun BoxScope.LiquidRefractiveBackdrop(
-    shape: Shape,
-    cornerDp: Dp,
-    haze: HazeState,
-) {
-    val c = LocalBismo.current
-    val dark = c.dark
-    val cornerPx = with(LocalDensity.current) { cornerDp.toPx() }
-    val shader = remember { LiquidAgsl.createShader() }
-    // Fase fluida continua para la refracción líquida en los biseles curvos.
-    val fluid = rememberInfiniteTransition(label = "liquidFluid")
-    val phase by
-        fluid.animateFloat(
-            initialValue = 0f,
-            targetValue = 6.2831855f,
-            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Restart),
-            label = "liquidPhase",
-        )
-    // Cristal casi puro (sin velo lechoso ni fondo opaco): deja pasar colores, portadas y letras reales.
-    val fill = if (dark) Color(0x05FFFFFF) else Color(0x0AFFFFFF)
-
-    Box(
-        Modifier
-            .matchParentSize()
-            .clip(shape)
-            .then(
-                if (shader != null) {
-                    Modifier.graphicsLayer {
-                        clip = true
-                        this.shape = shape
-                        if (size.width > 2f && size.height > 2f) {
-                            shader.setFloatUniform("resolution", size.width, size.height)
-                            shader.setFloatUniform("corner", cornerPx)
-                            shader.setFloatUniform("tint", c.accent.red, c.accent.green, c.accent.blue)
-                            shader.setFloatUniform("phase", phase)
-                            renderEffect = AndroidRenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
-                        }
-                    }
-                } else {
-                    Modifier
-                },
-            ).hazeEffect(
-                haze,
-                HazeStyle(
-                    backgroundColor = Color.Transparent,
-                    tints = listOf(HazeTint(fill)),
-                    blurRadius = 2.5.dp,
-                    noiseFactor = 0f,
-                ),
-            ),
-    )
-    // Grosor 3D de vidrio líquido: sombra interna de refracción + labio tubular brillante + filo especular.
-    Box(
-        Modifier
-            .matchParentSize()
-            .clip(shape)
-            .background(liquidMeniscusBrush(dark), shape)
-            .border(2.2.dp, liquidInnerDepthRim(dark), shape)
-            .border(1.25.dp, liquidFresnelRim(dark, c.accent), shape),
+            .liquid(liquidState) {
+                this.shape = shape
+                frost = 2.5.dp
+                refraction = 0.42f
+                curve = 0.48f
+                edge = 0.09f
+                dispersion = 0.05f
+                saturation = 1.25f
+                contrast = 1.05f
+                tint = tintColor
+            }.background(liquidMeniscusBrush(dark), shape)
+            .border(1.2.dp, liquidFresnelRim(dark, c.accent), shape),
+        content = content,
     )
 }
 
@@ -205,28 +139,36 @@ fun Modifier.glass(
                 .border(1.dp, rim, shape)
         }
         VisualStyle.LIQUID -> {
-            if (blur) return floatingLiquidGlass(shape, shadow, solid, haze)
             if (solid) {
                 return this
                     .clip(shape)
                     .background(c.solid, shape)
                     .border(1.dp, c.border, shape)
             }
-            val base =
-                this
-                    .then(
-                        if (shadow) {
-                            Modifier.shadow(
-                                if (c.dark) 6.dp else 8.dp,
-                                shape,
-                                ambientColor = if (c.dark) Color.Black.copy(alpha = 0.6f) else SHADOW,
-                                spotColor = if (c.dark) Color.Black.copy(alpha = 0.6f) else SHADOW,
-                            )
-                        } else {
-                            Modifier
-                        },
-                    ).clip(shape)
-            return base
+            val source = if (blur) LocalLiquid.current else LocalBgLiquid.current
+            if (source != null) {
+                val tintColor =
+                    if (c.dark) {
+                        if (strong) Color(0x14080C18) else Color(0x0E080C18)
+                    } else {
+                        if (strong) Color(0x18FFFFFF) else Color(0x12FFFFFF)
+                    }
+                return this
+                    .liquid(source) {
+                        this.shape = shape
+                        frost = if (blur) 2.5.dp else 4.dp
+                        refraction = if (blur) 0.42f else 0.28f
+                        curve = if (blur) 0.48f else 0.30f
+                        edge = if (blur) 0.09f else 0.07f
+                        dispersion = if (blur) 0.05f else 0.03f
+                        saturation = 1.2f
+                        tint = tintColor
+                    }.background(liquidMeniscusBrush(c.dark), shape)
+                    .border(1.15.dp, liquidFresnelRim(c.dark, c.accent), shape)
+            }
+            if (blur) return floatingLiquidGlass(shape, shadow, solid, haze)
+            return this
+                .clip(shape)
                 .background(liquidCardBrush(c.dark, strong, c.accent), shape)
                 .border(2.dp, liquidInnerDepthRim(c.dark), shape)
                 .border(1.2.dp, liquidFresnelRim(c.dark, c.accent), shape)
@@ -380,25 +322,21 @@ internal fun liquidCardBrush(
         )
     }
 
-/** Reflejo tubular 3D en el labio superior e inferior de la cápsula; centro 100 % limpio y transparente. */
+/** Reflejo tubular muy sutil solo en el labio superior e inferior; centro 100 % transparente en claro y oscuro. */
 internal fun liquidMeniscusBrush(dark: Boolean): Brush =
     if (dark) {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.24f),
-            0.14f to Color.White.copy(alpha = 0.04f),
-            0.26f to Color.Transparent,
-            0.78f to Color.Transparent,
-            0.92f to Color.Black.copy(alpha = 0.14f),
-            1f to Color.White.copy(alpha = 0.16f),
+            0f to Color.White.copy(alpha = 0.16f),
+            0.12f to Color.Transparent,
+            0.88f to Color.Transparent,
+            1f to Color.White.copy(alpha = 0.10f),
         )
     } else {
         Brush.verticalGradient(
-            0f to Color.White.copy(alpha = 0.62f),
-            0.13f to Color.White.copy(alpha = 0.12f),
-            0.25f to Color.Transparent,
-            0.78f to Color.Transparent,
-            0.91f to Color(0xFF0F172A).copy(alpha = 0.10f),
-            1f to Color.White.copy(alpha = 0.42f),
+            0f to Color.White.copy(alpha = 0.24f),
+            0.12f to Color.Transparent,
+            0.88f to Color.Transparent,
+            1f to Color.White.copy(alpha = 0.14f),
         )
     }
 
@@ -491,8 +429,20 @@ fun Modifier.glassSegment(
     val bottom = if (last) 20.dp else 0.dp
     val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 
+    val bgLiquid = LocalBgLiquid.current
     val filled =
-        if (style == VisualStyle.LIQUID && !solid) {
+        if (style == VisualStyle.LIQUID && !solid && bgLiquid != null) {
+            this.liquid(bgLiquid) {
+                this.shape = shape
+                frost = 4.dp
+                refraction = 0.20f
+                curve = 0.22f
+                edge = 0.05f
+                dispersion = 0.02f
+                saturation = 1.15f
+                tint = if (c.dark) Color(0x10080C18) else Color(0x14FFFFFF)
+            }
+        } else if (style == VisualStyle.LIQUID && !solid) {
             this.background(liquidCardBrush(c.dark, strong = false, accent = c.accent), shape)
         } else {
             this.background(if (solid) c.solid else c.glass, shape)
@@ -594,53 +544,61 @@ fun GlassBackground(
         return
     }
     val liquid = style == VisualStyle.LIQUID
+    val bgLiquid = rememberLiquidState()
     val alpha =
         when {
-            liquid && c.dark -> 0.56f
+            liquid && c.dark -> 0.68f
             liquid -> 0.98f
             c.dark -> 0.38f
             else -> 0.95f
         }
-    Box(
-        modifier
-            .fillMaxSize()
-            .background(c.bg)
-            .drawBehind {
-                val w = size.width
-                val h = size.height
-                SPOTS.forEachIndexed { i, (x, y, r) ->
-                    val color = blobs[(i + seed) % blobs.size]
-                    val center = Offset(x * w, y * h)
-                    val radius = r * w
-                    drawCircle(
-                        brush =
-                            Brush.radialGradient(
-                                colors = listOf(color.copy(alpha = alpha), color.copy(alpha = 0f)),
-                                center = center,
-                                radius = radius,
-                            ),
-                        radius = radius,
-                        center = center,
-                    )
-                }
-                if (liquid) {
-                    val center = Offset(0.52f * w, 0.56f * h)
-                    val radius = 0.72f * w
-                    val glow = c.accent.copy(alpha = if (c.dark) 0.22f else 0.26f)
-                    drawCircle(
-                        brush =
-                            Brush.radialGradient(
-                                colors = listOf(glow, glow.copy(alpha = 0f)),
-                                center = center,
-                                radius = radius,
-                            ),
-                        radius = radius,
-                        center = center,
-                    )
-                }
-            },
-        content = content,
-    )
+    Box(modifier.fillMaxSize()) {
+        // Capa de fondo aurora etiquetada como liquefiable: las tarjetas (Álbumes, Artistas, Carpetas, Ajustes)
+        // refractan estos colores en vivo sin interferir con el contenido interactivo.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (liquid) Modifier.liquefiable(bgLiquid) else Modifier)
+                .background(c.bg)
+                .drawBehind {
+                    val w = size.width
+                    val h = size.height
+                    SPOTS.forEachIndexed { i, (x, y, r) ->
+                        val color = blobs[(i + seed) % blobs.size]
+                        val center = Offset(x * w, y * h)
+                        val radius = r * w
+                        drawCircle(
+                            brush =
+                                Brush.radialGradient(
+                                    colors = listOf(color.copy(alpha = alpha), color.copy(alpha = 0f)),
+                                    center = center,
+                                    radius = radius,
+                                ),
+                            radius = radius,
+                            center = center,
+                        )
+                    }
+                    if (liquid) {
+                        val center = Offset(0.52f * w, 0.56f * h)
+                        val radius = 0.78f * w
+                        val glow = c.accent.copy(alpha = if (c.dark) 0.28f else 0.32f)
+                        drawCircle(
+                            brush =
+                                Brush.radialGradient(
+                                    colors = listOf(glow, glow.copy(alpha = 0f)),
+                                    center = center,
+                                    radius = radius,
+                                ),
+                            radius = radius,
+                            center = center,
+                        )
+                    }
+                },
+        )
+        CompositionLocalProvider(LocalBgLiquid provides if (liquid) bgLiquid else null) {
+            Box(Modifier.fillMaxSize(), content = content)
+        }
+    }
 }
 
 private val SPOTS =
@@ -690,69 +648,4 @@ fun Thumb(
             )
         }
     }
-}
-
-/**
- * Shader AGSL en GPU (Android 13+) que modela una cápsula de cristal líquido como lente convexa
- * mediante campo de distancia con signo (`sdRoundBox`), refractando el contenido en los biseles
- * curvos con dispersión cromática sutil y cáustica especular.
- */
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private object LiquidAgsl {
-    private const val SHADER_SRC =
-        """
-        uniform shader content;
-        uniform float2 resolution;
-        uniform float corner;
-        uniform float3 tint;
-        uniform float phase;
-
-        float sdRoundBox(float2 p, float2 b, float r) {
-            float2 q = abs(p) - b + r;
-            return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
-        }
-
-        half4 main(float2 fragCoord) {
-            float2 halfSize = resolution * 0.5;
-            float minHalf = min(halfSize.x, halfSize.y);
-            float r = min(corner, minHalf);
-            float2 p = fragCoord - halfSize;
-
-            float d = sdRoundBox(p, halfSize, r);
-            float bevel = minHalf * 0.92;
-            float edge = smoothstep(-bevel, 0.0, d);
-            float curve = edge * edge * edge;
-
-            float eps = 2.0;
-            float dx = sdRoundBox(p + float2(eps, 0.0), halfSize, r) - sdRoundBox(p - float2(eps, 0.0), halfSize, r);
-            float dy = sdRoundBox(p + float2(0.0, eps), halfSize, r) - sdRoundBox(p - float2(0.0, eps), halfSize, r);
-            float2 normal = normalize(float2(dx, dy) + float2(0.0001, 0.0001));
-
-            // Lente convexa pronunciada + ondulación fluida y dispersión cromática RGB en los bordes.
-            float wave = sin(fragCoord.x * 0.015 + phase) * cos(fragCoord.y * 0.022 - phase * 0.7);
-            float2 fluidRipple = float2(wave, cos(fragCoord.x * 0.013 - phase)) * (3.0 + curve * 8.0);
-
-            // Desplazamiento fuerte de lente hacia afuera del borde (efecto lupa / gota de cristal).
-            float lensStrength = minHalf * 0.65;
-            float2 shift = -normal * (curve * lensStrength) + fluidRipple;
-            float2 disp = normal * (curve * 9.0);
-            float2 minC = float2(1.0, 1.0);
-            float2 maxC = max(resolution - 1.0, minC);
-
-            half4 cR = content.eval(clamp(fragCoord + shift + disp, minC, maxC));
-            half4 cG = content.eval(clamp(fragCoord + shift, minC, maxC));
-            half4 cB = content.eval(clamp(fragCoord + shift - disp, minC, maxC));
-            float3 col = float3(cR.r, cG.g, cB.b);
-
-            float lightDir = dot(normal, normalize(float2(-0.55, -0.83)));
-            float topSpec = max(lightDir, 0.0);
-            float rimGlow = edge * edge * edge;
-            col += float3(1.0, 1.0, 1.0) * (rimGlow * (0.12 + 0.30 * topSpec * topSpec));
-            col += tint * (rimGlow * (0.08 + 0.05 * (wave * 0.5 + 0.5)));
-
-            return half4(col.r, col.g, col.b, cG.a);
-        }
-        """
-
-    fun createShader(): RuntimeShader? = runCatching { RuntimeShader(SHADER_SRC) }.getOrNull()
 }

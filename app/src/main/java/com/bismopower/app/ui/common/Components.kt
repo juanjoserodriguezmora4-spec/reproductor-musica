@@ -44,6 +44,7 @@ import com.bismopower.app.ui.theme.LocalSolid
 import com.bismopower.app.ui.theme.LocalVisualStyle
 import com.bismopower.app.ui.theme.T
 import com.bismopower.app.ui.theme.VisualStyle
+import io.github.fletchmckee.liquid.liquid
 import java.util.Locale
 
 @Composable
@@ -313,27 +314,38 @@ fun Modifier.nowPlaying(
 ): Modifier {
     val liquid = LocalVisualStyle.current == VisualStyle.LIQUID && !LocalSolid.current
     if (liquid) {
-        return this
-            .background(
-                Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (c.dark) 0.16f else 0.42f),
-                    0.35f to c.accent.copy(alpha = if (c.dark) 0.14f else 0.12f),
-                    1f to c.accent.copy(alpha = if (c.dark) 0.08f else 0.06f),
-                ),
-                shape,
-            ).border(
-                2.dp,
-                liquidInnerDepthRim(c.dark),
-                shape,
-            ).border(
-                1.25.dp,
-                Brush.linearGradient(
-                    0f to Color.White.copy(alpha = if (c.dark) 0.80f else 0.98f),
-                    0.45f to c.accent.copy(alpha = 0.65f),
-                    1f to Color.White.copy(alpha = if (c.dark) 0.55f else 0.90f),
-                ),
-                shape,
-            )
+        val bgLiquid = LocalBgLiquid.current
+        val base =
+            if (bgLiquid != null) {
+                this.liquid(bgLiquid) {
+                    this.shape = shape
+                    frost = 3.dp
+                    refraction = 0.28f
+                    curve = 0.30f
+                    edge = 0.08f
+                    dispersion = 0.03f
+                    saturation = 1.25f
+                    tint = c.accent.copy(alpha = if (c.dark) 0.14f else 0.12f)
+                }
+            } else {
+                this.background(
+                    Brush.verticalGradient(
+                        0f to Color.White.copy(alpha = if (c.dark) 0.16f else 0.30f),
+                        0.35f to c.accent.copy(alpha = if (c.dark) 0.14f else 0.12f),
+                        1f to c.accent.copy(alpha = if (c.dark) 0.08f else 0.06f),
+                    ),
+                    shape,
+                )
+            }
+        return base.border(
+            1.25.dp,
+            Brush.linearGradient(
+                0f to Color.White.copy(alpha = if (c.dark) 0.80f else 0.98f),
+                0.45f to c.accent.copy(alpha = 0.65f),
+                1f to Color.White.copy(alpha = if (c.dark) 0.55f else 0.90f),
+            ),
+            shape,
+        )
     }
     return this
         .background(

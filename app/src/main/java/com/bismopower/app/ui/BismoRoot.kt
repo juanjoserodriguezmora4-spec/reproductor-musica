@@ -40,6 +40,7 @@ import com.bismopower.app.container
 import com.bismopower.app.ui.common.BottomNav
 import com.bismopower.app.ui.common.GlassBackground
 import com.bismopower.app.ui.common.LocalHaze
+import com.bismopower.app.ui.common.LocalLiquid
 import com.bismopower.app.ui.common.LocalSelection
 import com.bismopower.app.ui.common.MiniPlayerBar
 import com.bismopower.app.ui.common.SelectionBar
@@ -63,6 +64,8 @@ import com.bismopower.app.ui.theme.LocalBismo
 import com.bismopower.app.ui.theme.LocalSolid
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import io.github.fletchmckee.liquid.liquefiable
+import io.github.fletchmckee.liquid.rememberLiquidState
 import kotlinx.coroutines.launch
 
 @Composable
@@ -78,6 +81,7 @@ fun BismoRoot(
     val holder = rememberSaveableStateHolder()
     val solid = LocalSolid.current
     val haze = rememberHazeState(blurEnabled = !solid)
+    val liquid = rememberLiquidState()
     val sheets = remember { SheetController() }
     val selection = remember { SelectionState() }
     val deleter = rememberTrackDeleter(sheets)
@@ -106,13 +110,19 @@ fun BismoRoot(
 
     CompositionLocalProvider(
         LocalHaze provides haze,
+        LocalLiquid provides liquid,
         LocalSheets provides sheets,
         LocalSelection provides selection,
         LocalDeleter provides deleter,
     ) {
         Box(Modifier.fillMaxSize()) {
-            // Capa 1 y contenido: lo que las barras de vidrio desenfocan al pasar por encima.
-            GlassBackground(Modifier.hazeSource(haze), seed = tab) {
+            // Capa 1 y contenido: lo que las barras de vidrio desenfocan y refractan al pasar por encima.
+            GlassBackground(
+                Modifier
+                    .liquefiable(liquid)
+                    .hazeSource(haze),
+                seed = tab,
+            ) {
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
