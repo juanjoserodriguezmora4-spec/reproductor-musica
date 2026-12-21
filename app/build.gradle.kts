@@ -27,6 +27,9 @@ android {
                 storePassword = System.getenv("BISMO_KEYSTORE_PASSWORD")
                 keyAlias = System.getenv("BISMO_KEY_ALIAS")
                 keyPassword = System.getenv("BISMO_KEY_PASSWORD")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
